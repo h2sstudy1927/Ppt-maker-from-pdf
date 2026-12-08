@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import type {
   ExtractedQuestion,
   ExtractionOptions,
   QueuedDocument,
 } from '../types';
 import { parseUploadedQuestionFile } from '../utils/documentEngine';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface QuestionExtractorViewProps {
   queuedDocs: QueuedDocument[];
@@ -16,6 +18,12 @@ interface QuestionExtractorViewProps {
   onUpdateQuestions: (questions: ExtractedQuestion[]) => void;
   onSaveSet: (setName: string, docName: string, questions: ExtractedQuestion[]) => void;
   onSendToInserter: (questions: ExtractedQuestion[]) => void;
+  onOpenDriveImport: () => void;
+  driveUser: User | null;
+  hasDriveToken: boolean;
+  isSigningIn: boolean;
+  onDriveSignIn: () => void;
+  onDriveLogout: () => void;
   onToast: (message: string) => void;
 }
 
@@ -29,6 +37,12 @@ export function QuestionExtractorView({
   onUpdateQuestions,
   onSaveSet,
   onSendToInserter,
+  onOpenDriveImport,
+  driveUser,
+  hasDriveToken,
+  isSigningIn,
+  onDriveSignIn,
+  onDriveLogout,
   onToast,
 }: QuestionExtractorViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -171,11 +185,29 @@ export function QuestionExtractorView({
             Question Extractor
           </h1>
         </div>
-        <div className="flex items-center gap-2 font-label text-xs text-on-surface-variant">
-          <span className="material-symbols-outlined text-base text-primary">
-            verified
-          </span>
-          <span>Auto-saving to active archive</span>
+        <div className="flex flex-wrap items-center gap-3">
+          {hasDriveToken && driveUser ? (
+            <div className="flex items-center gap-2.5 font-label text-xs text-on-surface-variant">
+              <span className="material-symbols-outlined text-base text-secondary">
+                add_to_drive
+              </span>
+              <span className="truncate max-w-[180px]">{driveUser.email}</span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={onDriveLogout}
+                className="text-primary hover:underline font-semibold cursor-pointer whitespace-nowrap"
+              >
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <GoogleSignInButton
+              onClick={onDriveSignIn}
+              loading={isSigningIn}
+              compact
+            />
+          )}
         </div>
       </div>
 
@@ -209,11 +241,26 @@ export function QuestionExtractorView({
             Drop examination papers here
           </p>
           <p className="font-body text-xs text-on-surface-variant mb-4">
-            Supports PDF, DOCX, and TXT question sets up to 150 MB
+            Supports PDF, DOCX, TXT, or Google Docs from Drive
           </p>
-          <span className="font-label text-xs font-semibold text-primary bg-surface-container-high hover:bg-primary-fixed/70 px-4 py-2 rounded-lg transition-colors">
-            Browse Files
-          </span>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <span className="font-label text-xs font-semibold text-primary bg-surface-container-high hover:bg-primary-fixed/70 px-4 py-2 rounded-lg transition-colors whitespace-nowrap">
+              Browse Files
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenDriveImport();
+              }}
+              className="inline-flex items-center gap-1.5 font-label text-xs font-semibold text-on-primary bg-primary hover:opacity-95 px-4 py-2 rounded-lg transition-opacity cursor-pointer whitespace-nowrap"
+            >
+              <span className="material-symbols-outlined text-base">
+                add_to_drive
+              </span>
+              <span>Import from Drive</span>
+            </button>
+          </div>
           <input
             ref={fileInputRef}
             accept=".pdf,.docx,.txt"

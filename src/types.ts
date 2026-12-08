@@ -26,7 +26,7 @@ export interface ExtractedQuestion {
   confidence: number;
   ocrCheckNote?: string;
   ocrVerified?: boolean;
-  missingOptionIndex?: number; // 0..3 if an option is smudged/missing
+  missingOptionIndex?: number;
   explanation?: string;
   sourceSetName: string;
   sourceQuestionLabel?: string;
@@ -56,11 +56,41 @@ export interface QueuedDocument {
   rawTextPreview?: string;
 }
 
+export interface TemplateSlideImage {
+  src: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  isBackground?: boolean;
+}
+
+export interface TemplateTextBox {
+  id: string;
+  shapeIndex: number;
+  name: string;
+  sampleText: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  fontSizePt?: number;
+  fontFamily?: string;
+  colorHex?: string;
+  bold?: boolean;
+  align?: 'left' | 'center' | 'right';
+}
+
 export interface TemplateSlide {
   index: number;
+  xmlPath?: string;
   label: string;
   kind: 'title' | 'section' | 'qa' | 'diagram' | 'passage' | 'extra';
   accentHex: string;
+  bgColorHex?: string;
+  images?: TemplateSlideImage[];
+  textBoxes?: TemplateTextBox[];
+  defaultTextBoxIndex?: number;
 }
 
 export interface PptxTemplate {
@@ -68,7 +98,63 @@ export interface PptxTemplate {
   fileName: string;
   slideCount: number;
   aspect: string;
+  slideWidthEmu?: number;
+  slideHeightEmu?: number;
+  /** Original uploaded .pptx binary so generation clones the real template XML 1:1 */
+  rawBuffer?: ArrayBuffer;
+  isUploadedMaster?: boolean;
   slides: TemplateSlide[];
+}
+
+export type OptionLayoutMode = 'stacked' | 'grid';
+export type TextBoxPlacementMode = 'template' | 'right-half' | 'full-width' | 'left-half';
+export type OptionLabelStyle =
+  | 'paren-upper'
+  | 'paren-lower'
+  | 'dot-upper'
+  | 'dot-lower';
+
+export interface CustomBoxRect {
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+}
+
+export interface SlideCustomStyle {
+  textColorHex?: string;
+  optionColorHex?: string;
+  fontFamily?: string;
+  boldStem?: boolean;
+  boldOptions?: boolean;
+  align?: 'left' | 'center' | 'right';
+  lineSpacingPct?: number;
+  questionPrefix?: string;
+  optionStyle?: OptionLabelStyle;
+  customBox?: CustomBoxRect;
+}
+
+export interface PptCommandResponse {
+  summary: string;
+  autoDownload?: boolean;
+  settingsPatch?: {
+    placementMode?: TextBoxPlacementMode;
+    optionLayout?: OptionLayoutMode;
+    fontSizePt?: number;
+    autoFit?: boolean;
+    includePassages?: boolean;
+    fromNum?: number;
+    toNum?: number;
+    selectedSlideIdx?: number;
+    customStyle?: SlideCustomStyle;
+  };
+  modifyQuestions?: boolean;
+  updatedQuestions?: Array<{
+    id?: string;
+    number: number;
+    stem: string;
+    options: string[];
+  }>;
 }
 
 export interface HistoryEntry {

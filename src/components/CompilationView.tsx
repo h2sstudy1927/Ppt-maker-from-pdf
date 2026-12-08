@@ -1,9 +1,19 @@
 import { useMemo, useState } from 'react';
 import type { ExtractedQuestion, QuestionSet } from '../types';
-import { exportToDocx, exportToTxt } from '../utils/documentEngine';
+import {
+  buildDocxBlob,
+  exportToDocx,
+  exportToTxt,
+} from '../utils/documentEngine';
 
 interface CompilationViewProps {
   questionSets: QuestionSet[];
+  onSaveDocxToDrive: (params: {
+    blob: Blob;
+    fileName: string;
+    totalQs: number;
+    sourceCount: number;
+  }) => void;
   onRecordHistory: (
     name: string,
     totalQs: number,
@@ -14,6 +24,7 @@ interface CompilationViewProps {
 
 export function CompilationView({
   questionSets,
+  onSaveDocxToDrive,
   onRecordHistory,
   onToast,
 }: CompilationViewProps) {
@@ -101,6 +112,27 @@ export function CompilationView({
       activeSets.length,
     );
     onToast('Exported Combined_Science_Bank_2024.docx');
+  };
+
+  const handleSaveDocxToDrive = async () => {
+    if (compiledQuestions.length === 0) {
+      onToast('Select at least one question set to save to Google Drive.');
+      return;
+    }
+    const blob = await buildDocxBlob({
+      title: 'Combined Science & Mathematics Assessment',
+      questions: compiledQuestions,
+      includeOptionE: optionFormat === 'AE',
+      includeExplanations,
+      maintainOriginalNumbering: maintainNumbering,
+      removeHindi,
+    });
+    onSaveDocxToDrive({
+      blob,
+      fileName: 'Combined_Science_Bank_2024.docx',
+      totalQs: totalSelectedCount,
+      sourceCount: activeSets.length,
+    });
   };
 
   const handleExportTxt = () => {
@@ -322,6 +354,17 @@ export function CompilationView({
                 <span>Export TXT</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => void handleSaveDocxToDrive()}
+              className="w-full flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-primary font-body text-sm font-semibold active:scale-[0.99] transition-all cursor-pointer border border-outline-variant/20"
+            >
+              <span className="material-symbols-outlined text-[18px]">
+                add_to_drive
+              </span>
+              <span>Save DOCX to Google Drive</span>
+            </button>
           </section>
         </aside>
 
