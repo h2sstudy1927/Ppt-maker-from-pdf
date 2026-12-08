@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Alexandria — Compilation</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Noto+Serif:ital,wght@0,400;0,600;0,700;1,400&amp;family=Public+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "inverse-surface": "#e0e1f3",
+            "secondary-fixed": "#68fcbf",
+            "on-secondary-fixed-variant": "#005137",
+            "inverse-on-surface": "#2d303d",
+            "outline-variant": "#454653",
+            "on-primary": "#131e8c",
+            "on-secondary-container": "#00452e",
+            "tertiary": "#f9bd22",
+            "primary-container": "#818cf8",
+            "tertiary-fixed": "#ffdf9f",
+            "accent-coral": "#fb7185",
+            "on-primary-fixed": "#000767",
+            "surface-variant": "#313441",
+            "on-tertiary-fixed-variant": "#5c4300",
+            "inverse-primary": "#4953bc",
+            "on-surface": "#e0e1f3",
+            "error-container": "#93000a",
+            "secondary": "#45dfa4",
+            "on-background": "#e0e1f3",
+            "on-tertiary": "#402d00",
+            "background": "#10131f",
+            "on-tertiary-fixed": "#261a00",
+            "outline": "#908f9e",
+            "on-primary-container": "#101b8a",
+            "on-primary-fixed-variant": "#2f3aa3",
+            "on-secondary-fixed": "#002114",
+            "tertiary-container": "#be8e00",
+            "surface-container": "#1c1f2b",
+            "on-secondary": "#003825",
+            "on-surface-variant": "#c6c5d5",
+            "on-tertiary-container": "#3d2b00",
+            "primary-fixed-dim": "#bdc2ff",
+            "tertiary-fixed-dim": "#f9bd22",
+            "secondary-fixed-dim": "#45dfa4",
+            "error": "#ffb4ab",
+            "surface-container-lowest": "#0b0e19",
+            "surface-container-high": "#262936",
+            "on-error": "#690005",
+            "surface-tint": "#bdc2ff",
+            "surface-dim": "#10131f",
+            "surface-bright": "#363946",
+            "surface": "#10131f",
+            "surface-container-highest": "#313441",
+            "surface-container-low": "#181b27",
+            "on-error-container": "#ffdad6",
+            "primary": "#bdc2ff",
+            "primary-fixed": "#e0e0ff",
+            "secondary-container": "#00bd85"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {},
+          "fontFamily": {
+            "headline": [
+              "Noto Serif"
+            ],
+            "display": [
+              "Noto Serif"
+            ],
+            "body": [
+              "Inter"
+            ],
+            "label": [
+              "Public Sans"
+            ]
+          },
+          "fontSize": {}
+        },
+      },
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+    .math-frac {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      vertical-align: middle;
+      font-size: 0.85em;
+      line-height: 1.1;
+      margin: 0 0.15em;
+    }
+    .math-frac > span:first-child {
+      border-bottom: 1px solid currentColor;
+      padding: 0 0.2em 0.08em;
+    }
+    .math-frac > span:last-child {
+      padding: 0.08em 0.2em 0;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container/30 selection:text-primary">
+<!-- TopNavBar -->
+<header class="sticky top-0 z-40 w-full bg-surface-container-low/95 backdrop-blur-sm border-b border-outline-variant/40">
+<div class="flex justify-between items-center w-full px-8 max-w-7xl mx-auto h-16">
+<a class="text-xl font-headline font-bold text-primary tracking-tight" href="#">Alexandria</a>
+<nav class="hidden md:flex items-center gap-8 font-body text-sm">
+<a class="text-on-surface-variant hover:text-primary transition-colors duration-200 active:scale-[0.98] transition-all" href="#">Question Extractor</a>
+<a class="text-on-surface-variant hover:text-primary transition-colors duration-200 active:scale-[0.98] transition-all" href="#">PPT Inserter</a>
+<a class="text-primary font-semibold bg-primary-container/20 px-3 py-1.5 rounded-full hover:text-primary transition-colors duration-200 active:scale-[0.98] transition-all" href="#">Compilation</a>
+<a class="text-on-surface-variant hover:text-primary transition-colors duration-200 active:scale-[0.98] transition-all" href="#">History</a>
+</nav>
+</div>
+</header>
+<!-- Main Workspace -->
+<main class="max-w-7xl mx-auto px-8 py-8">
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+<!-- Left Sidebar: Configuration -->
+<aside class="lg:col-span-4 space-y-6 lg:sticky lg:top-24">
+<!-- Section 1: Select Question Sets to Compile -->
+<section class="bg-surface-container-low border border-outline-variant/40 rounded-xl p-6">
+<div class="flex items-center justify-between mb-4">
+<h2 class="font-headline text-base font-semibold text-on-surface">Select Question Sets to Compile</h2>
+</div>
+<div class="space-y-2.5" id="question-sets-list">
+<!-- Set 1 -->
+<label class="group flex items-center justify-between gap-3 p-3 rounded-lg bg-surface-container-lowest border border-outline-variant/30 hover:border-primary/40 hover:bg-surface-container-high/40 transition-colors cursor-pointer">
+<div class="flex items-center gap-3 min-w-0">
+<span class="material-symbols-outlined text-outline text-[18px] cursor-grab active:cursor-grabbing select-none" data-icon="drag_indicator">drag_indicator</span>
+<input checked="" class="set-checkbox rounded border-outline-variant bg-surface-container text-primary focus:ring-primary/30 h-4 w-4" data-count="25" type="checkbox"/>
+<span class="font-body text-sm font-medium text-on-surface truncate">Physics_2024_SetA (25 Qs)</span>
+</div>
+</label>
+<!-- Set 2 -->
+<label class="group flex items-center justify-between gap-3 p-3 rounded-lg bg-surface-container-lowest border border-outline-variant/30 hover:border-primary/40 hover:bg-surface-container-high/40 transition-colors cursor-pointer">
+<div class="flex items-center gap-3 min-w-0">
+<span class="material-symbols-outlined text-outline text-[18px] cursor-grab active:cursor-grabbing select-none" data-icon="drag_indicator">drag_indicator</span>
+<input checked="" class="set-checkbox rounded border-outline-variant bg-surface-container text-primary focus:ring-primary/30 h-4 w-4" data-count="30" type="checkbox"/>
+<span class="font-body text-sm font-medium text-on-surface truncate">Chemistry_2024_SetB (30 Qs)</span>
+</div>
+</label>
+<!-- Set 3 -->
+<label class="group flex items-center justify-between gap-3 p-3 rounded-lg bg-surface-container-lowest border border-outline-variant/30 hover:border-primary/40 hover:bg-surface-container-high/40 transition-colors cursor-pointer">
+<div class="flex items-center gap-3 min-w-0">
+<span class="material-symbols-outlined text-outline text-[18px] cursor-grab active:cursor-grabbing select-none" data-icon="drag_indicator">drag_indicator</span>
+<input checked="" class="set-checkbox rounded border-outline-variant bg-surface-container text-primary focus:ring-primary/30 h-4 w-4" data-count="25" type="checkbox"/>
+<span class="font-body text-sm font-medium text-on-surface truncate">Math_2024_SetC (25 Qs)</span>
+</div>
+</label>
+</div>
+<div class="mt-4 pt-3 border-t border-outline-variant/30 flex items-center justify-between">
+<span class="font-label text-xs text-on-surface-variant">Total Selection</span>
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary-container text-on-secondary-fixed font-label text-xs font-semibold" id="total-questions-badge">
+              80 Questions Selected
+            </span>
+</div>
+</section>
+<!-- Section 2: Formatting & Cleanup -->
+<section class="bg-surface-container-low border border-outline-variant/40 rounded-xl p-6 space-y-5">
+<h2 class="font-headline text-base font-semibold text-on-surface">Formatting &amp; Cleanup</h2>
+<!-- Option Format Selector -->
+<div class="space-y-2">
+<span class="block font-label text-xs font-medium text-on-surface-variant">Option Format</span>
+<div class="grid grid-cols-2 gap-2 p-1 bg-surface-container rounded-lg">
+<button class="format-btn px-3 py-1.5 rounded-lg text-xs font-label font-medium bg-surface-container-lowest text-primary shadow-sm transition-all" data-format="ABCD" type="button">
+                (A) (B) (C) (D)
+              </button>
+<button class="format-btn px-3 py-1.5 rounded-lg text-xs font-label font-medium text-on-surface-variant hover:text-on-surface transition-all" data-format="AE" type="button">
+                (A)-(E)
+              </button>
+</div>
+</div>
+<!-- Toggles -->
+<div class="space-y-3.5 pt-1">
+<!-- Remove Hindi Text -->
+<label class="flex items-center justify-between cursor-pointer">
+<span class="font-body text-sm text-on-surface">Remove Hindi Text</span>
+<input checked="" class="sr-only peer" id="toggle-hindi" type="checkbox"/>
+<div class="relative w-10 h-5 bg-surface-container-highest rounded-full peer peer-checked:bg-primary transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-on-surface after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></div>
+</label>
+<!-- Include Answer Explanations -->
+<label class="flex items-center justify-between cursor-pointer">
+<span class="font-body text-sm text-on-surface">Include Answer Explanations</span>
+<input class="sr-only peer" id="toggle-explanations" type="checkbox"/>
+<div class="relative w-10 h-5 bg-surface-container-highest rounded-full peer peer-checked:bg-primary transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-on-surface after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></div>
+</label>
+<!-- Maintain Original Numbering -->
+<label class="flex items-center justify-between cursor-pointer">
+<span class="font-body text-sm text-on-surface">Maintain Original Numbering</span>
+<input checked="" class="sr-only peer" id="toggle-numbering" type="checkbox"/>
+<div class="relative w-10 h-5 bg-surface-container-highest rounded-full peer peer-checked:bg-primary transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-on-surface after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></div>
+</label>
+</div>
+</section>
+<!-- Section 3: Export Actions -->
+<section class="space-y-2.5">
+<button class="w-full flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-primary to-primary-container text-on-primary font-body text-sm font-semibold shadow-sm hover:opacity-95 active:scale-[0.99] transition-all" type="button">
+<span class="material-symbols-outlined text-[18px]" data-icon="description">description</span>
+            Export DOCX
+          </button>
+<div class="grid grid-cols-2 gap-2.5">
+<button class="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-surface-container-high border border-outline-variant/40 text-primary font-body text-sm font-medium hover:bg-surface-container-highest active:scale-[0.99] transition-all" type="button">
+<span class="material-symbols-outlined text-[18px] text-accent-coral" data-icon="picture_as_pdf">picture_as_pdf</span>
+              Export PDF
+            </button>
+<button class="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-surface-container-high border border-outline-variant/40 text-primary font-body text-sm font-medium hover:bg-surface-container-highest active:scale-[0.99] transition-all" type="button">
+<span class="material-symbols-outlined text-[18px] text-secondary" data-icon="text_snippet">text_snippet</span>
+              Export TXT
+            </button>
+</div>
+</section>
+</aside>
+<!-- Right Main Area: Compiled Document Preview -->
+<section class="lg:col-span-8 space-y-5">
+<!-- Search / Jump-to-Question Bar -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-surface-container-low border border-outline-variant/40 rounded-xl p-3.5">
+<div class="relative flex-1">
+<span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-primary/70 text-[20px]" data-icon="search">search</span>
+<input class="w-full pl-10 pr-4 py-2 rounded-lg bg-surface-container-lowest text-sm font-body text-on-surface placeholder:text-outline border border-outline-variant/40 focus:border-primary focus:ring-0 transition-colors" id="question-search" placeholder="Search questions or jump to Q# (e.g., 14, thermodynamics, integral)..." type="text"/>
+</div>
+<div class="flex items-center gap-2 px-2">
+<span class="font-label text-xs text-on-surface-variant">Previewing</span>
+<span class="font-label text-xs font-semibold text-primary bg-primary-container/20 px-2.5 py-1 rounded-full">Compiled Document Preview</span>
+</div>
+</div>
+<!-- Editorial Document Canvas -->
+<article class="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-8 sm:p-12 space-y-10">
+<!-- Document Header -->
+<header class="space-y-2 pb-6 bg-surface-container-low/80 border-l-4 border-primary -mx-4 px-6 py-5 rounded-xl">
+<div class="flex items-center justify-between">
+<span class="font-label text-xs uppercase tracking-wider text-accent-coral font-semibold">Archival Compilation • 2024 Series</span>
+<span class="font-label text-xs font-medium text-on-secondary-fixed bg-secondary-container/70 px-2.5 py-0.5 rounded-full">3 Sets • 80 Questions</span>
+</div>
+<h1 class="font-headline text-2xl sm:text-3xl font-bold text-on-surface tracking-tight leading-snug">
+              Combined Science &amp; Mathematics Assessment
+            </h1>
+<p class="font-body text-sm text-on-surface-variant">
+              Standardized editorial compilation with preserved mathematical notation and cleaned option formatting.
+            </p>
+</header>
+<!-- Questions List -->
+<div class="space-y-10" id="preview-questions">
+<!-- Question 1 (Physics) -->
+<div class="question-item space-y-4" data-qnum="1" data-text="kinetic energy particle mass velocity momentum">
+<div class="flex items-center justify-between">
+<span class="font-label text-xs font-medium text-primary bg-primary-container/20 px-2.5 py-1 rounded-lg">Physics_2024_SetA • Q.01</span>
+</div>
+<p class="font-headline text-base sm:text-lg text-on-surface leading-relaxed">
+<span class="q-number font-semibold text-primary mr-2">1.</span>
+                A particle of mass <i>m</i> moves with a velocity <i>v</i> such that its kinetic energy is given by
+                <i>K</i> = <span class="math-frac"><span>1</span><span>2</span></span><i>mv</i><sup>2</sup>.
+                If its linear momentum <i>p</i> is doubled while keeping the mass constant, what is the ratio of the new kinetic energy <i>K'</i> to the initial kinetic energy <i>K</i>?
+              </p>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-6 font-body text-sm text-on-surface">
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(A)</span> 2 : 1</div>
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(B)</span> 4 : 1</div>
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(C)</span> 1 : 2</div>
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(D)</span> 8 : 1</div>
+<div class="option-e hidden option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(E)</span> Cannot be determined</div>
+</div>
+<div class="explanation-box hidden mt-3 ml-6 p-4 rounded-lg bg-secondary-container/20 border border-secondary/20 text-sm font-body text-on-surface-variant">
+<span class="font-label text-xs font-semibold text-secondary block mb-1">Answer Explanation</span>
+                Since <i>K</i> = <span class="math-frac"><span><i>p</i><sup>2</sup></span><span>2<i>m</i></span></span>, doubling <i>p</i> increases <i>K</i> by a factor of 2<sup>2</sup> = 4. Thus, <i>K'</i> : <i>K</i> = 4 : 1.
+              </div>
+</div>
+<!-- Question 2 (Chemistry) -->
+<div class="question-item space-y-4" data-qnum="2" data-text="enthalpy reaction sulfuric acid h2so4 thermodynamics">
+<div class="flex items-center justify-between">
+<span class="font-label text-xs font-medium text-on-tertiary-fixed-variant bg-tertiary-fixed/70 px-2.5 py-1 rounded-lg">Chemistry_2024_SetB • Q.14</span>
+</div>
+<p class="font-headline text-base sm:text-lg text-on-surface leading-relaxed">
+<span class="q-number font-semibold text-primary mr-2">14.</span>
+                For the complete neutralization of 1 mole of H<sub>2</sub>SO<sub>4</sub> with excess NaOH in dilute aqueous solution at 298 K, the standard enthalpy change Δ<i>H</i>° is approximately:
+              </p>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-6 font-body text-sm text-on-surface">
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(A)</span> −57.3 kJ mol<sup>−1</sup></div>
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(B)</span> −114.6 kJ mol<sup>−1</sup></div>
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(C)</span> +57.3 kJ mol<sup>−1</sup></div>
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(D)</span> −28.6 kJ mol<sup>−1</sup></div>
+<div class="option-e hidden option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(E)</span> 0 kJ mol<sup>−1</sup></div>
+</div>
+<div class="explanation-box hidden mt-3 ml-6 p-4 rounded-lg bg-secondary-container/20 border border-secondary/20 text-sm font-body text-on-surface-variant">
+<span class="font-label text-xs font-semibold text-secondary block mb-1">Answer Explanation</span>
+                H<sub>2</sub>SO<sub>4</sub> is a dibasic strong acid, yielding 2 moles of H<sup>+</sup> ions per mole. Therefore, Δ<i>H</i>° = 2 × (−57.3) = −114.6 kJ mol<sup>−1</sup>.
+              </div>
+</div>
+<!-- Question 3 (Mathematics) -->
+<div class="question-item space-y-4" data-qnum="3" data-text="integral definite sin x calculus mathematics">
+<div class="flex items-center justify-between">
+<span class="font-label text-xs font-medium text-on-secondary-fixed bg-secondary-container/70 px-2.5 py-1 rounded-lg">Math_2024_SetC • Q.08</span>
+</div>
+<p class="font-headline text-base sm:text-lg text-on-surface leading-relaxed">
+<span class="q-number font-semibold text-primary mr-2">8.</span>
+                Evaluate the definite integral:
+                <span class="inline-block px-2 py-0.5 bg-surface-container-low rounded font-headline italic">
+                  ∫<sub>0</sub><sup>π/2</sup> <span class="math-frac"><span>sin <i>x</i></span><span>sin <i>x</i> + cos <i>x</i></span></span> d<i>x</i>
+</span>
+</p>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-6 font-body text-sm text-on-surface">
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(A)</span> <span class="math-frac"><span>π</span><span>2</span></span></div>
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(B)</span> <span class="math-frac"><span>π</span><span>4</span></span></div>
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(C)</span> π</div>
+<div class="option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(D)</span> 0</div>
+<div class="option-e hidden option-item p-2.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/25"><span class="font-semibold text-primary mr-2">(E)</span> 1</div>
+</div>
+<div class="explanation-box hidden mt-3 ml-6 p-4 rounded-lg bg-secondary-container/20 border border-secondary/20 text-sm font-body text-on-surface-variant">
+<span class="font-label text-xs font-semibold text-secondary block mb-1">Answer Explanation</span>
+                Using King's property, 2<i>I</i> = ∫<sub>0</sub><sup>π/2</sup> 1 d<i>x</i> = <span class="math-frac"><span>π</span><span>2</span></span>, which gives <i>I</i> = <span class="math-frac"><span>π</span><span>4</span></span>.
+              </div>
+</div>
+</div>
+</article>
+</section>
+</div>
+</main>
+<script>
+    // Update selected question count
+    const checkboxes = document.querySelectorAll('.set-checkbox');
+    const totalBadge = document.getElementById('total-questions-badge');
+
+    function updateTotalCount() {
+      let total = 0;
+      checkboxes.forEach(cb => {
+        if (cb.checked) total += parseInt(cb.dataset.count, 10);
+      });
+      totalBadge.textContent = `${total} Questions Selected`;
+    }
+    checkboxes.forEach(cb => cb.addEventListener('change', updateTotalCount));
+
+    // Option Format toggle ((A)-(D) vs (A)-(E))
+    const formatBtns = document.querySelectorAll('.format-btn');
+    const optionEs = document.querySelectorAll('.option-e');
+
+    formatBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        formatBtns.forEach(b => {
+          b.classList.remove('bg-surface-container-lowest', 'text-primary', 'shadow-sm');
+          b.classList.add('text-on-surface-variant');
+        });
+        btn.classList.add('bg-surface-container-lowest', 'text-primary', 'shadow-sm');
+        btn.classList.remove('text-on-surface-variant');
+
+        const showE = btn.dataset.format === 'AE';
+        optionEs.forEach(el => el.classList.toggle('hidden', !showE));
+      });
+    });
+
+    // Include Answer Explanations toggle
+    const toggleExplanations = document.getElementById('toggle-explanations');
+    const explanationBoxes = document.querySelectorAll('.explanation-box');
+    toggleExplanations.addEventListener('change', () => {
+      explanationBoxes.forEach(box => {
+        box.classList.toggle('hidden', !toggleExplanations.checked);
+      });
+    });
+
+    // Maintain Original Numbering toggle
+    const toggleNumbering = document.getElementById('toggle-numbering');
+    const qNumbers = document.querySelectorAll('.q-number');
+    const originalNums = ['1.', '14.', '8.'];
+    toggleNumbering.addEventListener('change', () => {
+      qNumbers.forEach((el, idx) => {
+        el.textContent = toggleNumbering.checked ? originalNums[idx] : `${idx + 1}.`;
+      });
+    });
+
+    // Search / Jump-to-Question filter
+    const searchInput = document.getElementById('question-search');
+    const questionItems = document.querySelectorAll('.question-item');
+    searchInput.addEventListener('input', (e) => {
+      const query = e.target.value.trim().toLowerCase();
+      questionItems.forEach(item => {
+        const text = (item.dataset.text + ' ' + item.textContent).toLowerCase();
+        item.classList.toggle('hidden', query !== '' && !text.includes(query));
+      });
+    });
+  </script>
+</body></html>

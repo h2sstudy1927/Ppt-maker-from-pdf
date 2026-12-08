@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Alexandria — Question Paper Extractor &amp; PowerPoint Automation Studio</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Noto+Serif:ital,wght@0,500;0,600;1,400&amp;family=Public+Sans:wght@500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "surface-container-lowest": "#0b0e19",
+            "surface-container-low": "#181b27",
+            "outline": "#908f9e",
+            "secondary-fixed-dim": "#45dfa4",
+            "surface-variant": "#313441",
+            "surface-container-high": "#262936",
+            "surface-bright": "#363946",
+            "on-surface": "#e0e1f3",
+            "surface-dim": "#10131f",
+            "tertiary-container": "#be8e00",
+            "tertiary": "#f9bd22",
+            "on-tertiary-fixed-variant": "#5c4300",
+            "primary": "#bdc2ff",
+            "on-secondary-fixed": "#002114",
+            "error": "#ffb4ab",
+            "accent-coral": "#fb7185",
+            "inverse-primary": "#4953bc",
+            "inverse-surface": "#e0e1f3",
+            "error-container": "#93000a",
+            "on-tertiary-fixed": "#261a00",
+            "on-secondary-fixed-variant": "#005137",
+            "surface": "#10131f",
+            "on-tertiary": "#402d00",
+            "background": "#10131f",
+            "secondary-container": "#00bd85",
+            "outline-variant": "#454653",
+            "on-tertiary-container": "#3d2b00",
+            "secondary-fixed": "#68fcbf",
+            "inverse-on-surface": "#2d303d",
+            "on-primary-fixed": "#000767",
+            "surface-container": "#1c1f2b",
+            "primary-fixed-dim": "#bdc2ff",
+            "on-error": "#690005",
+            "surface-container-highest": "#313441",
+            "on-primary": "#131e8c",
+            "primary-container": "#818cf8",
+            "on-secondary-container": "#00452e",
+            "tertiary-fixed-dim": "#f9bd22",
+            "tertiary-fixed": "#ffdf9f",
+            "on-primary-fixed-variant": "#2f3aa3",
+            "on-surface-variant": "#c6c5d5",
+            "on-secondary": "#003825",
+            "surface-tint": "#bdc2ff",
+            "on-error-container": "#ffdad6",
+            "on-primary-container": "#101b8a",
+            "on-background": "#e0e1f3",
+            "secondary": "#45dfa4",
+            "primary-fixed": "#e0e0ff"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "space-md": "1rem",
+            "gutter": "1.5rem",
+            "space-xs": "0.25rem",
+            "space-lg": "1.5rem",
+            "space-sm": "0.5rem",
+            "space-xl": "2.5rem",
+            "margin": "2rem"
+          },
+          "fontFamily": {
+            "body-md": [
+              "Inter"
+            ],
+            "body-sm": [
+              "Inter"
+            ],
+            "label-md": [
+              "Public Sans"
+            ],
+            "headline-sm": [
+              "Noto Serif"
+            ],
+            "body-lg": [
+              "Inter"
+            ],
+            "headline-lg": [
+              "Noto Serif"
+            ],
+            "label-lg": [
+              "Public Sans"
+            ],
+            "headline-md": [
+              "Noto Serif"
+            ],
+            "display-lg-mobile": [
+              "Noto Serif"
+            ],
+            "label-sm": [
+              "Public Sans"
+            ],
+            "headline-lg-mobile": [
+              "Noto Serif"
+            ],
+            "display-lg": [
+              "Noto Serif"
+            ]
+          },
+          "fontSize": {
+            "body-md": [
+              "16px",
+              {
+                "lineHeight": "24px",
+                "fontWeight": "400"
+              }
+            ],
+            "body-sm": [
+              "14px",
+              {
+                "lineHeight": "20px",
+                "fontWeight": "400"
+              }
+            ],
+            "label-md": [
+              "12px",
+              {
+                "lineHeight": "16px",
+                "letterSpacing": "0.02em",
+                "fontWeight": "600"
+              }
+            ],
+            "headline-sm": [
+              "20px",
+              {
+                "lineHeight": "28px",
+                "fontWeight": "500"
+              }
+            ],
+            "body-lg": [
+              "18px",
+              {
+                "lineHeight": "28px",
+                "fontWeight": "400"
+              }
+            ],
+            "headline-lg": [
+              "36px",
+              {
+                "lineHeight": "44px",
+                "letterSpacing": "-0.015em",
+                "fontWeight": "600"
+              }
+            ],
+            "label-lg": [
+              "14px",
+              {
+                "lineHeight": "20px",
+                "letterSpacing": "0.01em",
+                "fontWeight": "600"
+              }
+            ],
+            "headline-md": [
+              "24px",
+              {
+                "lineHeight": "32px",
+                "fontWeight": "500"
+              }
+            ],
+            "display-lg-mobile": [
+              "32px",
+              {
+                "lineHeight": "40px",
+                "letterSpacing": "-0.015em",
+                "fontWeight": "600"
+              }
+            ],
+            "label-sm": [
+              "11px",
+              {
+                "lineHeight": "14px",
+                "letterSpacing": "0.03em",
+                "fontWeight": "500"
+              }
+            ],
+            "headline-lg-mobile": [
+              "28px",
+              {
+                "lineHeight": "36px",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "600"
+              }
+            ],
+            "display-lg": [
+              "48px",
+              {
+                "lineHeight": "56px",
+                "letterSpacing": "-0.02em",
+                "fontWeight": "600"
+              }
+            ]
+          }
+        },
+      },
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body-md text-body-md antialiased selection:bg-primary-container selection:text-on-primary-container">
+<!-- Top Navigation Bar -->
+<header class="sticky top-0 z-50 w-full bg-surface-container-low/80 backdrop-blur-xl">
+<nav class="flex justify-between items-center w-full px-8 max-w-7xl mx-auto h-16">
+<a class="flex items-center gap-2.5 group" href="#">
+<span class="material-symbols-outlined text-primary text-2xl" data-icon="auto_stories">auto_stories</span>
+<span class="font-headline-sm text-headline-sm font-bold tracking-tight text-on-surface">Alexandria</span>
+</a>
+<div class="hidden md:flex items-center gap-8">
+<a class="font-label-lg text-label-lg text-on-surface-variant hover:text-primary transition-colors duration-200" href="#question-extractor">Question Extractor</a>
+<a class="font-label-lg text-label-lg text-on-surface-variant hover:text-primary transition-colors duration-200" href="#ppt-inserter">PPT Inserter</a>
+<a class="font-label-lg text-label-lg text-on-surface-variant hover:text-primary transition-colors duration-200" href="#compilation">Compilation</a>
+<a class="font-label-lg text-label-lg text-on-surface-variant hover:text-primary transition-colors duration-200" href="#history">History</a>
+</div>
+<div class="flex items-center gap-4">
+<a class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-lg text-label-lg transition-all duration-200 active:scale-[0.98]" href="#studio">
+<span>Launch Studio</span>
+<span class="material-symbols-outlined text-base" data-icon="arrow_forward">arrow_forward</span>
+</a>
+</div>
+</nav>
+</header>
+<main>
+<!-- Hero Section -->
+<section class="relative overflow-hidden pt-16 pb-24 lg:pt-24 lg:pb-32">
+<div class="max-w-7xl mx-auto px-8">
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+<!-- Left Column: Editorial Copy & CTAs -->
+<div class="lg:col-span-6 space-y-6">
+<div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-secondary/15 text-secondary font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-sm" data-icon="auto_awesome">auto_awesome</span>
+<span>Obsidian Academic Automation</span>
+</div>
+<h1 class="font-display-lg text-display-lg text-on-surface">
+              Transform Exam Papers into Polished Presentations
+            </h1>
+<p class="font-body-lg text-body-lg text-on-surface-variant max-w-xl">
+              Educators and academic teams insert Word and PDF question sets directly into master PowerPoint templates—preserving scholarly typography, diagrams, and complex math notation without manual reformatting.
+            </p>
+<div class="flex flex-wrap items-center gap-4 pt-2">
+<a class="inline-flex items-center gap-2.5 px-6 py-3 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label-lg text-label-lg transition-all duration-200 active:scale-[0.98]" href="#ppt-inserter">
+<span class="material-symbols-outlined text-lg" data-icon="slideshow">slideshow</span>
+<span>Open PPT Inserter</span>
+</a>
+<a class="inline-flex items-center gap-2.5 px-6 py-3 rounded-lg bg-surface-container-high hover:bg-surface-bright text-primary font-label-lg text-label-lg transition-all duration-200 active:scale-[0.98]" href="#question-extractor">
+<span class="material-symbols-outlined text-lg" data-icon="document_scanner">document_scanner</span>
+<span>Try Question Extractor</span>
+</a>
+</div>
+</div>
+<!-- Right Column: Sleek Dark-Mode Studio Preview Card -->
+<div class="lg:col-span-6">
+<div class="rounded-xl bg-surface-container-low p-5 shadow-[0_32px_64px_rgba(0,0,0,0.45)] ring-1 ring-outline-variant/20">
+<!-- Studio Window Header -->
+<div class="flex items-center justify-between pb-4">
+<div class="flex items-center gap-2">
+<span class="w-2.5 h-2.5 rounded-full bg-accent-coral/70"></span>
+<span class="w-2.5 h-2.5 rounded-full bg-tertiary/70"></span>
+<span class="w-2.5 h-2.5 rounded-full bg-secondary/70"></span>
+<span class="ml-2 font-label-md text-label-md text-on-surface-variant">PHYS-204_Midterm_Master.pptx</span>
+</div>
+<span class="px-2.5 py-0.5 rounded-full bg-primary/15 text-primary font-label-sm text-label-sm">Slide 04 / 18</span>
+</div>
+<!-- 16:9 Slide Preview Canvas -->
+<div class="aspect-video w-full rounded-lg bg-surface-container-lowest p-6 md:p-8 flex flex-col justify-between ring-1 ring-outline-variant/15 relative overflow-hidden">
+<!-- Slide Header -->
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-tertiary tracking-wider uppercase">Section II · Classical Mechanics</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">12 Marks</span>
+</div>
+<!-- Physics Question Content -->
+<div class="space-y-4 my-auto">
+<h2 class="font-headline-sm text-headline-sm text-on-surface leading-snug">
+                    Q4. A projectile is launched from an inclined plane at angle <span class="italic font-headline-sm text-primary">θ</span> with initial velocity <span class="italic font-headline-sm text-primary">v<sub>0</sub></span>.
+                  </h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+                    Derive the horizontal range <span class="italic text-on-surface">R</span> along the incline and determine the launch angle that maximizes displacement:
+                  </p>
+<div class="px-4 py-3 rounded-lg bg-surface-container inline-block font-headline-sm text-headline-sm text-secondary tracking-wide">
+                    R = (v<sub>0</sub><sup>2</sup> sin 2θ) / g  ·  Δx = v<sub>0x</sub>t + ½a<sub>x</sub>t<sup>2</sup>
+</div>
+</div>
+<!-- Slide Footer -->
+<div class="flex items-center justify-between pt-2">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Department of Physics · Lecture Deck</span>
+<div class="flex items-center gap-1.5 text-secondary font-label-sm text-label-sm">
+<span class="material-symbols-outlined text-sm" data-icon="check_circle">check_circle</span>
+<span>MathML Preserved</span>
+</div>
+</div>
+</div>
+<!-- Studio Status Bar -->
+<div class="flex items-center justify-between pt-4 text-on-surface-variant font-label-sm text-label-sm">
+<span class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-sm text-primary" data-icon="layers">layers</span>
+<span>Master Layout: Dark Editorial 16:9</span>
+</span>
+<span>Auto-mapped from PDF</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- 3-Column Feature Grid -->
+<section class="py-20 bg-surface-container-lowest" id="features">
+<div class="max-w-7xl mx-auto px-8">
+<div class="max-w-2xl mb-14 space-y-3">
+<span class="font-label-md text-label-md text-primary uppercase tracking-wider">Core Studio Modules</span>
+<h2 class="font-headline-lg text-headline-lg text-on-surface">Precision tools for academic publishing</h2>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+<!-- Card 1: PPT Inserter -->
+<article class="rounded-xl bg-surface-container-low p-7 space-y-5 hover:bg-surface-container transition-colors duration-200" id="ppt-inserter">
+<div class="w-11 h-11 rounded-lg bg-primary/15 text-primary flex items-center justify-center">
+<span class="material-symbols-outlined text-2xl" data-icon="slideshow">slideshow</span>
+</div>
+<div class="space-y-2.5">
+<h3 class="font-headline-sm text-headline-sm text-on-surface">PPT Inserter</h3>
+<p class="font-body-md text-body-md text-on-surface-variant">
+                Inject extracted question blocks directly into your institution's master PowerPoint templates with automatic slide pagination and consistent typography.
+              </p>
+</div>
+<div class="pt-2">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary/15 text-primary font-label-sm text-label-sm">
+<span>Master Template Sync</span>
+</span>
+</div>
+</article>
+<!-- Card 2: Question Extractor -->
+<article class="rounded-xl bg-surface-container-low p-7 space-y-5 hover:bg-surface-container transition-colors duration-200" id="question-extractor">
+<div class="w-11 h-11 rounded-lg bg-secondary/15 text-secondary flex items-center justify-center">
+<span class="material-symbols-outlined text-2xl" data-icon="document_scanner">document_scanner</span>
+</div>
+<div class="space-y-2.5">
+<h3 class="font-headline-sm text-headline-sm text-on-surface">Question Extractor</h3>
+<p class="font-body-md text-body-md text-on-surface-variant">
+                High-accuracy OCR and structural parsing for Word and PDF exam papers. Preserves LaTeX equations, subscripts, tables, and embedded figures.
+              </p>
+</div>
+<div class="pt-2">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary/15 text-secondary font-label-sm text-label-sm">
+<span>OCR &amp; Math Preservation</span>
+</span>
+</div>
+</article>
+<!-- Card 3: Compilation & Archival History -->
+<article class="rounded-xl bg-surface-container-low p-7 space-y-5 hover:bg-surface-container transition-colors duration-200" id="compilation">
+<div class="w-11 h-11 rounded-lg bg-tertiary/15 text-tertiary flex items-center justify-center">
+<span class="material-symbols-outlined text-2xl" data-icon="inventory_2">inventory_2</span>
+</div>
+<div class="space-y-2.5">
+<h3 class="font-headline-sm text-headline-sm text-on-surface">Compilation &amp; Archival History</h3>
+<p class="font-body-md text-body-md text-on-surface-variant">
+                Merge multiple question banks into unified review decks and access versioned archival history for instant re-export across semesters.
+              </p>
+</div>
+<div class="pt-2">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-tertiary/15 text-tertiary font-label-sm text-label-sm">
+<span>Versioned Question Banks</span>
+</span>
+</div>
+</article>
+</div>
+</div>
+</section>
+<!-- 3-Step "How It Works" Workflow Strip -->
+<section class="py-20 bg-surface">
+<div class="max-w-7xl mx-auto px-8">
+<div class="flex flex-col md:flex-row md:items-end justify-between mb-12 gap-4">
+<div class="space-y-2">
+<span class="font-label-md text-label-md text-secondary uppercase tracking-wider">Workflow</span>
+<h2 class="font-headline-md text-headline-md text-on-surface">From raw exam paper to presentation deck in three steps</h2>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Zero manual copy-pasting required</span>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+<!-- Step 1 -->
+<div class="rounded-xl bg-surface-container p-6 flex items-start gap-4">
+<div class="w-10 h-10 rounded-lg bg-surface-container-high text-primary font-label-lg text-label-lg flex items-center justify-center shrink-0">
+              01
+            </div>
+<div class="space-y-1.5">
+<h3 class="font-headline-sm text-headline-sm text-on-surface">Upload Files</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+                Drop Word (.docx) or PDF question papers into the studio. Alexandria automatically segments questions, marks, and equations.
+              </p>
+</div>
+</div>
+<!-- Step 2 -->
+<div class="rounded-xl bg-surface-container p-6 flex items-start gap-4">
+<div class="w-10 h-10 rounded-lg bg-surface-container-high text-primary font-label-lg text-label-lg flex items-center justify-center shrink-0">
+              02
+            </div>
+<div class="space-y-1.5">
+<h3 class="font-headline-sm text-headline-sm text-on-surface">Select Slide Layout</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+                Choose your master PowerPoint template and map question types to clean, readable slide layouts.
+              </p>
+</div>
+</div>
+<!-- Step 3 -->
+<div class="rounded-xl bg-surface-container p-6 flex items-start gap-4">
+<div class="w-10 h-10 rounded-lg bg-surface-container-high text-secondary font-label-lg text-label-lg flex items-center justify-center shrink-0">
+              03
+            </div>
+<div class="space-y-1.5">
+<h3 class="font-headline-sm text-headline-sm text-on-surface">Export Final PPTX</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+                Download your presentation-ready .pptx file with native editable text, vector math, and preserved styling.
+              </p>
+</div>
+</div>
+</div>
+</div>
+</section>
+</main>
+<!-- Minimal Editorial Footer -->
+<footer class="bg-surface-container-lowest py-12">
+<div class="max-w-7xl mx-auto px-8 flex flex-col md:flex-row items-center justify-between gap-6">
+<div class="flex items-center gap-3">
+<span class="material-symbols-outlined text-primary text-xl" data-icon="auto_stories">auto_stories</span>
+<span class="font-headline-sm text-headline-sm font-bold text-on-surface">Alexandria</span>
+<span class="text-on-surface-variant font-body-sm text-body-sm hidden sm:inline">· Question Paper Extractor &amp; PowerPoint Automation Studio</span>
+</div>
+<div class="flex items-center gap-6 font-label-md text-label-md text-on-surface-variant">
+<a class="hover:text-primary transition-colors duration-200" href="#question-extractor">Question Extractor</a>
+<a class="hover:text-primary transition-colors duration-200" href="#ppt-inserter">PPT Inserter</a>
+<a class="hover:text-primary transition-colors duration-200" href="#compilation">Compilation</a>
+<a class="hover:text-primary transition-colors duration-200" href="#history">History</a>
+</div>
+<p class="font-label-sm text-label-sm text-on-surface-variant">
+        © 2025 Alexandria Studio. All rights reserved.
+      </p>
+</div>
+</footer>
+</body></html>

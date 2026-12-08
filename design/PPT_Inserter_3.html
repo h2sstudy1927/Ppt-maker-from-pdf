@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Alexandria — PPT Inserter</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Serif:ital,wght@0,400;0,600;0,700;1,400&amp;family=Public+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "inverse-surface": "#e0e1f3",
+            "secondary-fixed": "#68fcbf",
+            "on-secondary-fixed-variant": "#005137",
+            "inverse-on-surface": "#2d303d",
+            "outline-variant": "#454653",
+            "on-primary": "#131e8c",
+            "on-secondary-container": "#00452e",
+            "tertiary": "#f9bd22",
+            "primary-container": "#818cf8",
+            "tertiary-fixed": "#ffdf9f",
+            "accent-coral": "#fb7185",
+            "on-primary-fixed": "#000767",
+            "surface-variant": "#313441",
+            "on-tertiary-fixed-variant": "#5c4300",
+            "inverse-primary": "#4953bc",
+            "on-surface": "#e0e1f3",
+            "error-container": "#93000a",
+            "secondary": "#45dfa4",
+            "on-background": "#e0e1f3",
+            "on-tertiary": "#402d00",
+            "background": "#10131f",
+            "on-tertiary-fixed": "#261a00",
+            "outline": "#908f9e",
+            "on-primary-container": "#101b8a",
+            "on-primary-fixed-variant": "#2f3aa3",
+            "on-secondary-fixed": "#002114",
+            "tertiary-container": "#be8e00",
+            "surface-container": "#1c1f2b",
+            "on-secondary": "#003825",
+            "on-surface-variant": "#c6c5d5",
+            "on-tertiary-container": "#3d2b00",
+            "primary-fixed-dim": "#bdc2ff",
+            "tertiary-fixed-dim": "#f9bd22",
+            "secondary-fixed-dim": "#45dfa4",
+            "error": "#ffb4ab",
+            "surface-container-lowest": "#0b0e19",
+            "surface-container-high": "#262936",
+            "on-error": "#690005",
+            "surface-tint": "#bdc2ff",
+            "surface-dim": "#10131f",
+            "surface-bright": "#363946",
+            "surface": "#10131f",
+            "surface-container-highest": "#313441",
+            "surface-container-low": "#181b27",
+            "on-error-container": "#ffdad6",
+            "primary": "#bdc2ff",
+            "primary-fixed": "#e0e0ff",
+            "secondary-container": "#00bd85"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {},
+          "fontFamily": {
+            "headline": [
+              "Noto Serif"
+            ],
+            "display": [
+              "Noto Serif"
+            ],
+            "body": [
+              "Inter"
+            ],
+            "label": [
+              "Public Sans"
+            ]
+          },
+          "fontSize": {}
+        },
+      },
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+      vertical-align: middle;
+    }
+    /* Custom range slider styling */
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #bdc2ff;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(189, 194, 255, 0.25);
+    }
+  </style>
+</head>
+<body class="bg-background text-on-surface font-body antialiased min-h-screen flex flex-col">
+<!-- TopNavBar -->
+<header class="sticky top-0 z-40 w-full bg-surface-container-low border-b border-outline-variant/20">
+<nav class="flex justify-between items-center w-full px-8 max-w-7xl mx-auto h-16">
+<div class="flex items-center gap-10">
+<a class="text-xl font-headline font-bold text-on-surface tracking-tight" href="#">Alexandria</a>
+<div class="hidden md:flex items-center gap-7 text-sm font-label">
+<a class="text-on-surface-variant hover:text-primary transition-colors duration-200 active:scale-[0.98]" href="#">Question Extractor</a>
+<a class="text-primary font-semibold hover:text-primary transition-colors duration-200 active:scale-[0.98]" href="#">PPT Inserter</a>
+<a class="text-on-surface-variant hover:text-primary transition-colors duration-200 active:scale-[0.98]" href="#">Compilation</a>
+<a class="text-on-surface-variant hover:text-primary transition-colors duration-200 active:scale-[0.98]" href="#">History</a>
+</div>
+</div>
+<div class="flex items-center gap-3">
+<span class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-high text-on-surface-variant text-xs font-label border border-outline-variant/20">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+          Curator Workspace
+        </span>
+</div>
+</nav>
+</header>
+<!-- Main Workspace -->
+<main class="flex-1 w-full max-w-7xl mx-auto px-8 py-8">
+<!-- Page Header -->
+<div class="mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+<div>
+<p class="text-xs font-label uppercase tracking-wider text-tertiary font-semibold mb-1.5">Slide Automation Studio</p>
+<h1 class="text-3xl font-headline font-bold text-on-surface tracking-tight">PPT Inserter</h1>
+</div>
+<p class="text-sm text-on-surface-variant max-w-md">
+        Populate curated question sets directly into your master presentation template while preserving typography, layouts, and visual hierarchy.
+      </p>
+</div>
+<!-- Two-Column Bento Layout -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+<!-- Left Column: Controls (5 cols) -->
+<div class="lg:col-span-5 flex flex-col gap-6">
+<!-- 1) Demo PPTX Template Upload Card -->
+<section class="bg-surface-container rounded-xl p-6 border border-outline-variant/20 shadow-[0_4px_24px_rgba(0,0,0,0.3)]">
+<div class="flex items-center justify-between mb-4">
+<h2 class="text-sm font-label font-semibold text-on-surface">Demo PPTX Template</h2>
+<span class="text-xs font-label px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-medium">Loaded</span>
+</div>
+<div class="bg-surface-container-low rounded-lg p-4 flex items-center justify-between gap-4 border border-outline-variant/15">
+<div class="flex items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-primary/15 text-primary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">slideshow</span>
+</div>
+<div class="min-w-0">
+<p class="text-sm font-medium text-on-surface truncate">Physics_Master_Template.pptx</p>
+<p class="text-xs font-label text-on-surface-variant mt-0.5">12 slides • 16:9 Widescreen</p>
+</div>
+</div>
+<button class="shrink-0 px-3.5 py-2 rounded-lg bg-surface-container-high text-primary text-xs font-label font-semibold hover:bg-surface-variant transition-colors active:scale-[0.98]" type="button">
+              Change File
+            </button>
+</div>
+</section>
+<!-- 2) Select Template Slide Thumbnail Grid -->
+<section class="bg-surface-container rounded-xl p-6 border border-outline-variant/20 shadow-[0_4px_24px_rgba(0,0,0,0.3)]">
+<div class="flex items-center justify-between mb-1.5">
+<h2 class="text-sm font-label font-semibold text-on-surface">Select Template Slide</h2>
+<span class="text-xs font-label text-primary font-medium">Slide 3 Selected</span>
+</div>
+<p class="text-xs text-on-surface-variant mb-4">Preserves original background, fonts, colors &amp; text-box positions</p>
+<div class="grid grid-cols-3 gap-3" id="slide-selector-grid">
+<!-- Slide 1 -->
+<button class="slide-thumb group text-left rounded-lg bg-surface-container-low p-2 transition-all hover:bg-surface-container-high border border-outline-variant/15" data-slide="1" type="button">
+<div class="aspect-video rounded bg-surface-container-highest flex flex-col justify-center items-center p-2 mb-1.5">
+<div class="w-8 h-1 bg-outline-variant rounded-full mb-1"></div>
+<div class="w-12 h-0.5 bg-outline-variant/60 rounded-full"></div>
+</div>
+<span class="block text-[11px] font-label text-on-surface-variant">Slide 1 · Title</span>
+</button>
+<!-- Slide 2 -->
+<button class="slide-thumb group text-left rounded-lg bg-surface-container-low p-2 transition-all hover:bg-surface-container-high border border-outline-variant/15" data-slide="2" type="button">
+<div class="aspect-video rounded bg-surface-container-highest flex flex-col justify-between p-2 mb-1.5">
+<div class="w-10 h-1 bg-outline-variant rounded-full"></div>
+<div class="grid grid-cols-2 gap-1">
+<div class="h-4 rounded-sm bg-surface-container"></div>
+<div class="h-4 rounded-sm bg-surface-container"></div>
+</div>
+</div>
+<span class="block text-[11px] font-label text-on-surface-variant">Slide 2 · Section</span>
+</button>
+<!-- Slide 3 (Selected) -->
+<button class="slide-thumb group text-left rounded-lg bg-primary/15 ring-2 ring-primary p-2 transition-all" data-slide="3" type="button">
+<div class="aspect-video rounded bg-surface-container-lowest flex flex-col justify-between p-2 mb-1.5 relative">
+<div class="w-full h-1.5 bg-primary/80 rounded-full"></div>
+<div class="space-y-1 my-auto">
+<div class="w-4/5 h-1 bg-on-surface-variant/30 rounded-full"></div>
+<div class="w-3/5 h-1 bg-on-surface-variant/30 rounded-full"></div>
+</div>
+<span class="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-primary text-on-primary flex items-center justify-center">
+<span class="material-symbols-outlined text-[10px]">check</span>
+</span>
+</div>
+<span class="block text-[11px] font-label text-primary font-semibold">Slide 3 · Q&amp;A</span>
+</button>
+<!-- Slide 4 -->
+<button class="slide-thumb group text-left rounded-lg bg-surface-container-low p-2 transition-all hover:bg-surface-container-high border border-outline-variant/15" data-slide="4" type="button">
+<div class="aspect-video rounded bg-surface-container-highest flex flex-col justify-between p-2 mb-1.5">
+<div class="w-8 h-1 bg-outline-variant rounded-full"></div>
+<div class="w-full h-5 rounded-sm bg-surface-container"></div>
+</div>
+<span class="block text-[11px] font-label text-on-surface-variant">Slide 4 · Diagram</span>
+</button>
+<!-- Slide 5 -->
+<button class="slide-thumb group text-left rounded-lg bg-surface-container-low p-2 transition-all hover:bg-surface-container-high border border-outline-variant/15" data-slide="5" type="button">
+<div class="aspect-video rounded bg-surface-container-highest flex flex-col justify-center p-2 mb-1.5 gap-1">
+<div class="w-full h-1 bg-outline-variant rounded-full"></div>
+<div class="w-5/6 h-1 bg-outline-variant/70 rounded-full"></div>
+<div class="w-2/3 h-1 bg-outline-variant/70 rounded-full"></div>
+</div>
+<span class="block text-[11px] font-label text-on-surface-variant">Slide 5 · Passage</span>
+</button>
+<!-- Slide 6 -->
+<button class="slide-thumb group text-left rounded-lg bg-surface-container-low p-2 transition-all hover:bg-surface-container-high border border-outline-variant/15" data-slide="6" type="button">
+<div class="aspect-video rounded bg-surface-container-highest flex items-center justify-center p-2 mb-1.5">
+<span class="text-[10px] font-label text-on-surface-variant">+6 more</span>
+</div>
+<span class="block text-[11px] font-label text-on-surface-variant">Slides 6–12</span>
+</button>
+</div>
+</section>
+<!-- 3) Question Range & Fitting Panel -->
+<section class="bg-surface-container rounded-xl p-6 border border-outline-variant/20 shadow-[0_4px_24px_rgba(0,0,0,0.3)] space-y-5">
+<h2 class="text-sm font-label font-semibold text-on-surface">Question Range &amp; Fitting</h2>
+<!-- Source Question Set Dropdown -->
+<div>
+<label class="block text-xs font-label text-on-surface-variant mb-1.5" for="source-set">Source Question Set</label>
+<select class="w-full rounded-lg bg-surface-container-low border border-outline-variant/40 text-sm text-on-surface px-3.5 py-2.5 focus:border-primary focus:ring-0" id="source-set">
+<option>AP Physics 1 — Kinematics &amp; Dynamics (25 Qs)</option>
+<option>AP Physics 1 — Rotational Motion (18 Qs)</option>
+<option>Classical Mechanics — Midterm Bank (40 Qs)</option>
+</select>
+</div>
+<!-- Question Range Inputs -->
+<div>
+<label class="block text-xs font-label text-on-surface-variant mb-1.5">Question Range</label>
+<div class="grid grid-cols-2 gap-3">
+<div class="flex items-center bg-surface-container-low rounded-lg px-3 py-2 border border-outline-variant/20">
+<span class="text-xs font-label text-on-surface-variant mr-2">From:</span>
+<input class="w-full bg-transparent border-0 p-0 text-sm font-medium text-on-surface focus:ring-0" max="25" min="1" type="number" value="1"/>
+</div>
+<div class="flex items-center bg-surface-container-low rounded-lg px-3 py-2 border border-outline-variant/20">
+<span class="text-xs font-label text-on-surface-variant mr-2">To:</span>
+<input class="w-full bg-transparent border-0 p-0 text-sm font-medium text-on-surface focus:ring-0" max="25" min="1" type="number" value="25"/>
+</div>
+</div>
+</div>
+<!-- Font Size Adjustment Slider -->
+<div>
+<div class="flex items-center justify-between mb-1.5">
+<label class="text-xs font-label text-on-surface-variant" for="font-size-slider">Font Size Adjustment</label>
+<span class="text-xs font-label font-semibold text-primary" id="font-size-value">18pt</span>
+</div>
+<input class="w-full h-1.5 bg-surface-container-highest rounded-full appearance-none cursor-pointer" id="font-size-slider" max="26" min="12" type="range" value="18"/>
+</div>
+<!-- Toggles -->
+<div class="space-y-3 pt-1">
+<label class="flex items-center justify-between cursor-pointer">
+<span class="text-sm text-on-surface">Auto-fit text without clipping</span>
+<input checked="" class="sr-only peer" type="checkbox"/>
+<div class="w-10 h-5 bg-surface-container-highest rounded-full peer peer-checked:bg-primary relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></div>
+</label>
+<label class="flex items-center justify-between cursor-pointer">
+<span class="text-sm text-on-surface">Include Shared Passages</span>
+<input class="sr-only peer" type="checkbox"/>
+<div class="w-10 h-5 bg-surface-container-highest rounded-full peer peer-checked:bg-primary relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></div>
+</label>
+</div>
+</section>
+<!-- 4) Primary Generate PowerPoint Button & Progress -->
+<section class="bg-surface-container rounded-xl p-6 border border-outline-variant/20 shadow-[0_4px_24px_rgba(0,0,0,0.3)]">
+<button class="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-primary to-primary-container text-on-primary font-label font-semibold text-sm flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition-all active:scale-[0.99]" id="generate-btn" type="button">
+<span class="material-symbols-outlined text-[20px]">auto_awesome</span>
+            Generate PowerPoint (.pptx)
+          </button>
+<div class="mt-4">
+<div class="flex items-center justify-between text-xs font-label mb-1.5">
+<span class="text-on-surface-variant">Duplicating template slide 18 of 25...</span>
+<span class="text-primary font-semibold">72%</span>
+</div>
+<div class="w-full h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
+<div class="h-full bg-gradient-to-r from-primary to-primary-container rounded-full transition-all duration-500" style="width: 72%"></div>
+</div>
+</div>
+</section>
+</div>
+<!-- Right Column: Widescreen 16:9 Slide Preview (7 cols) -->
+<div class="lg:col-span-7 flex flex-col gap-6 lg:sticky lg:top-24">
+<div class="bg-surface-container-low rounded-2xl p-6 sm:p-8 border border-outline-variant/20">
+<!-- Preview Header -->
+<div class="flex items-center justify-between mb-5">
+<div class="flex items-center gap-2.5">
+<span class="text-xs font-label uppercase tracking-wider text-on-surface-variant font-semibold">Live Template Preview</span>
+<span class="px-2 py-0.5 rounded bg-tertiary-fixed text-on-tertiary-fixed text-[11px] font-label font-medium">Slide 3 Layout</span>
+</div>
+<span class="text-xs font-label text-on-surface-variant">16:9 Widescreen</span>
+</div>
+<!-- 16:9 Slide Canvas -->
+<div class="aspect-video w-full rounded-xl bg-surface-container-lowest border border-outline-variant/30 shadow-[0_12px_40px_rgba(0,0,0,0.45)] overflow-hidden flex flex-col justify-between p-8 sm:p-10 relative">
+<!-- Top Accent Bar (Preserved Template Styling) -->
+<div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-primary via-primary-container to-accent-coral"></div>
+<!-- Slide Header -->
+<div class="flex items-center justify-between pb-4">
+<span class="text-xs font-label uppercase tracking-widest text-primary font-semibold">AP Physics 1 · Kinematics</span>
+<span class="text-xs font-label px-2.5 py-1 rounded bg-surface-container text-on-surface-variant font-medium" id="slide-q-badge">Question 1 of 25</span>
+</div>
+<!-- Question Stem -->
+<div class="my-auto py-2">
+<h3 class="font-headline text-lg sm:text-xl text-on-surface leading-relaxed font-semibold mb-6" id="preview-question-text">
+                1. A projectile is launched horizontally from the top of a 45 m high cliff with an initial speed of 20 m/s. Neglecting air resistance, how far from the base of the cliff does the projectile strike the ground? (Use g = 10 m/s²)
+              </h3>
+<!-- Options (A)-(D) in sequence -->
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-on-surface" id="preview-options">
+<div class="flex items-center gap-3 p-3 rounded-lg bg-surface-container border border-outline-variant/20">
+<span class="w-6 h-6 rounded-full bg-primary/20 text-primary font-label font-semibold text-xs flex items-center justify-center shrink-0">A</span>
+<span>30 m</span>
+</div>
+<div class="flex items-center gap-3 p-3 rounded-lg bg-surface-container border border-outline-variant/20">
+<span class="w-6 h-6 rounded-full bg-primary/20 text-primary font-label font-semibold text-xs flex items-center justify-center shrink-0">B</span>
+<span>45 m</span>
+</div>
+<div class="flex items-center gap-3 p-3 rounded-lg bg-surface-container border border-outline-variant/20">
+<span class="w-6 h-6 rounded-full bg-primary/20 text-primary font-label font-semibold text-xs flex items-center justify-center shrink-0">C</span>
+<span>60 m</span>
+</div>
+<div class="flex items-center gap-3 p-3 rounded-lg bg-surface-container border border-outline-variant/20">
+<span class="w-6 h-6 rounded-full bg-primary/20 text-primary font-label font-semibold text-xs flex items-center justify-center shrink-0">D</span>
+<span>90 m</span>
+</div>
+</div>
+</div>
+<!-- Slide Footer -->
+<div class="flex items-center justify-between pt-4 text-[11px] font-label text-on-surface-variant">
+<span>Physics_Master_Template.pptx</span>
+<span>Alexandria Editorial Suite</span>
+</div>
+</div>
+<!-- Slide Navigation & Download Bar -->
+<div class="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+<div class="flex items-center gap-3 bg-surface-container px-3 py-1.5 rounded-xl border border-outline-variant/20 shadow-sm">
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-colors" id="prev-slide-btn" type="button">
+<span class="material-symbols-outlined text-[20px]">chevron_left</span>
+</button>
+<span class="text-sm font-label font-medium text-on-surface min-w-[92px] text-center" id="slide-counter">Slide 1 of 25</span>
+<button class="w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-colors" id="next-slide-btn" type="button">
+<span class="material-symbols-outlined text-[20px]">chevron_right</span>
+</button>
+</div>
+<button class="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-primary to-primary-container text-on-primary font-label font-semibold text-sm flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition-all active:scale-[0.98]" type="button">
+<span class="material-symbols-outlined text-[20px]">download</span>
+              Download Final PPTX
+            </button>
+</div>
+</div>
+</div>
+</div>
+</main>
+<script>
+    // Font size slider interaction
+    const slider = document.getElementById('font-size-slider');
+    const sliderVal = document.getElementById('font-size-value');
+    const questionText = document.getElementById('preview-question-text');
+
+    slider.addEventListener('input', (e) => {
+      const pt = e.target.value;
+      sliderVal.textContent = pt + 'pt';
+      questionText.style.fontSize = pt + 'px';
+    });
+
+    // Slide navigation interaction
+    const sampleQuestions = [
+      {
+        q: "1. A projectile is launched horizontally from the top of a 45 m high cliff with an initial speed of 20 m/s. Neglecting air resistance, how far from the base of the cliff does the projectile strike the ground? (Use g = 10 m/s²)",
+        opts: ["30 m", "45 m", "60 m", "90 m"]
+      },
+      {
+        q: "2. An object of mass 4.0 kg accelerates uniformly from rest to a velocity of 12 m/s in 3.0 seconds. What is the net force acting on the object during this interval?",
+        opts: ["8.0 N", "12.0 N", "16.0 N", "48.0 N"]
+      },
+      {
+        q: "3. A block slides down a frictionless inclined plane of angle 30°. What is the magnitude of its acceleration down the incline? (Use g = 10 m/s²)",
+        opts: ["2.5 m/s²", "5.0 m/s²", "8.7 m/s²", "10.0 m/s²"]
+      }
+    ];
+
+    let currentSlide = 1;
+    const totalSlides = 25;
+    const counterEl = document.getElementById('slide-counter');
+    const badgeEl = document.getElementById('slide-q-badge');
+    const optionsEl = document.getElementById('preview-options');
+
+    function updateSlidePreview() {
+      counterEl.textContent = `Slide ${currentSlide} of ${totalSlides}`;
+      badgeEl.textContent = `Question ${currentSlide} of ${totalSlides}`;
+      const data = sampleQuestions[(currentSlide - 1) % sampleQuestions.length];
+      questionText.textContent = currentSlide <= 3 ? data.q : `${currentSlide}. ${data.q.replace(/^\d+\.\s*/, '')}`;
+      const letters = ['A', 'B', 'C', 'D'];
+      optionsEl.innerHTML = data.opts.map((opt, idx) => `
+        <div class="flex items-center gap-3 p-3 rounded-lg bg-surface-container border border-outline-variant/20">
+          <span class="w-6 h-6 rounded-full bg-primary/20 text-primary font-label font-semibold text-xs flex items-center justify-center shrink-0">${letters[idx]}</span>
+          <span>${opt}</span>
+        </div>
+      `).join('');
+    }
+
+    document.getElementById('prev-slide-btn').addEventListener('click', () => {
+      if (currentSlide > 1) {
+        currentSlide--;
+        updateSlidePreview();
+      }
+    });
+
+    document.getElementById('next-slide-btn').addEventListener('click', () => {
+      if (currentSlide < totalSlides) {
+        currentSlide++;
+        updateSlidePreview();
+      }
+    });
+  </script>
+</body></html>

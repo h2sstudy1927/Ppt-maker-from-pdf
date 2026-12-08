@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Alexandria — History</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Noto+Serif:ital,wght@0,400;0,600;0,700;1,400&amp;family=Public+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "inverse-on-surface": "#f3effc",
+            "on-secondary-container": "#00714d",
+            "secondary-fixed": "#6ffbbe",
+            "secondary": "#006c49",
+            "on-tertiary-fixed": "#2a1700",
+            "on-primary-fixed": "#0f0069",
+            "on-secondary": "#ffffff",
+            "on-primary-fixed-variant": "#3323cc",
+            "primary-container": "#4f46e5",
+            "secondary-fixed-dim": "#4edea3",
+            "on-tertiary-fixed-variant": "#653e00",
+            "tertiary-fixed-dim": "#ffb95f",
+            "on-tertiary-container": "#ffd4a4",
+            "surface-variant": "#e4e1ee",
+            "outline": "#777587",
+            "surface-bright": "#fcf8ff",
+            "on-secondary-fixed-variant": "#005236",
+            "secondary-container": "#6cf8bb",
+            "on-secondary-fixed": "#002113",
+            "inverse-primary": "#c3c0ff",
+            "tertiary-fixed": "#ffddb8",
+            "surface-container": "#f0ecf9",
+            "on-primary": "#ffffff",
+            "on-surface-variant": "#464555",
+            "primary": "#3525cd",
+            "surface": "#fcf8ff",
+            "background": "#fcf8ff",
+            "error": "#ba1a1a",
+            "surface-tint": "#4d44e3",
+            "on-error": "#ffffff",
+            "on-primary-container": "#dad7ff",
+            "error-container": "#ffdad6",
+            "surface-container-low": "#f5f2ff",
+            "primary-fixed": "#e2dfff",
+            "on-surface": "#1b1b24",
+            "surface-dim": "#dcd8e5",
+            "surface-container-high": "#eae6f4",
+            "surface-container-highest": "#e4e1ee",
+            "accent-coral": "#F43F5E",
+            "outline-variant": "#c7c4d8",
+            "inverse-surface": "#302f39",
+            "surface-container-lowest": "#ffffff",
+            "tertiary": "#684000",
+            "on-error-container": "#93000a",
+            "primary-fixed-dim": "#c3c0ff",
+            "on-background": "#1b1b24",
+            "on-tertiary": "#ffffff",
+            "tertiary-container": "#885500"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {},
+          "fontFamily": {
+            "headline": [
+              "Noto Serif"
+            ],
+            "display": [
+              "Noto Serif"
+            ],
+            "body": [
+              "Inter"
+            ],
+            "label": [
+              "Public Sans"
+            ]
+          },
+          "fontSize": {}
+        },
+      },
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-surface font-body antialiased min-h-screen flex flex-col selection:bg-primary-fixed selection:text-on-primary-fixed">
+<!-- TopNavBar -->
+<header class="sticky top-0 z-40 w-full bg-surface-container-low dark:bg-inverse-surface">
+<nav class="flex justify-between items-center w-full px-8 max-w-7xl mx-auto h-16">
+<div class="flex items-center gap-10">
+<a class="text-xl font-headline font-bold text-on-surface dark:text-inverse-on-surface tracking-tight" href="#">Alexandria</a>
+<div class="hidden md:flex items-center gap-7 font-label text-sm">
+<a class="text-on-surface-variant dark:text-surface-variant hover:text-primary dark:hover:text-inverse-primary transition-colors duration-200 active:scale-[0.98]" href="#">Question Extractor</a>
+<a class="text-on-surface-variant dark:text-surface-variant hover:text-primary dark:hover:text-inverse-primary transition-colors duration-200 active:scale-[0.98]" href="#">PPT Inserter</a>
+<a class="text-on-surface-variant dark:text-surface-variant hover:text-primary dark:hover:text-inverse-primary transition-colors duration-200 active:scale-[0.98]" href="#">Compilation</a>
+<a aria-current="page" class="text-primary dark:text-inverse-primary font-semibold hover:text-primary dark:hover:text-inverse-primary transition-colors duration-200 active:scale-[0.98]" href="#">History</a>
+</div>
+</div>
+<div class="flex items-center gap-4">
+<div class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container text-on-surface-variant font-label text-xs">
+<span class="material-symbols-outlined text-[16px] text-tertiary">auto_stories</span>
+<span>Archive v2.4</span>
+</div>
+<button class="w-9 h-9 rounded-full bg-primary-fixed text-on-primary-fixed font-label font-semibold text-xs flex items-center justify-center hover:bg-primary-fixed-dim transition-colors" title="Curator Profile" type="button">
+          DC
+        </button>
+</div>
+</nav>
+</header>
+<!-- Main Content -->
+<main class="flex-1 w-full max-w-7xl mx-auto px-8 py-10">
+<!-- Editorial Header & Storage Summary -->
+<section class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-end mb-10">
+<div class="lg:col-span-8">
+<p class="font-label text-xs font-semibold tracking-wider text-tertiary uppercase mb-2">Archival Ledger</p>
+<h1 class="font-headline text-3xl sm:text-4xl font-bold text-on-surface tracking-tight leading-tight">
+          Document &amp; Deck History
+        </h1>
+<p class="font-body text-on-surface-variant text-sm sm:text-base mt-2 max-w-2xl leading-relaxed">
+          Review past extractions, PowerPoint deck insertions, and compiled question banks. Re-open any workspace in the editor or export archival copies.
+        </p>
+</div>
+<!-- Storage Summary Card -->
+<div class="lg:col-span-4 bg-surface-container-low rounded-xl p-5">
+<div class="flex items-center justify-between mb-2">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[18px] text-primary">cloud_done</span>
+<span class="font-label text-xs font-semibold text-on-surface">Archive Storage</span>
+</div>
+<span class="font-label text-xs text-on-surface-variant">1.84 GB / 5.00 GB</span>
+</div>
+<div class="w-full h-2 bg-surface-container-highest rounded-full overflow-hidden mb-2.5">
+<div class="h-full bg-gradient-to-r from-primary to-primary-container rounded-full" style="width: 36.8%"></div>
+</div>
+<div class="flex items-center justify-between text-xs font-label text-on-surface-variant">
+<span id="job-count-label">7 archived jobs</span>
+<span class="text-primary font-medium">3.16 GB available</span>
+</div>
+</div>
+</section>
+<!-- Search & Filter Controls -->
+<section class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+<!-- Filter Pills -->
+<div aria-label="Filter archive by type" class="flex flex-wrap items-center gap-2" role="tablist">
+<button class="filter-pill px-4 py-2 rounded-full font-label text-xs font-semibold transition-all duration-200 bg-primary text-on-primary shadow-sm" data-filter="All" type="button">
+          All
+        </button>
+<button class="filter-pill px-4 py-2 rounded-full font-label text-xs font-medium transition-all duration-200 bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface" data-filter="Extraction" type="button">
+          Extractions
+        </button>
+<button class="filter-pill px-4 py-2 rounded-full font-label text-xs font-medium transition-all duration-200 bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface" data-filter="PPTX" type="button">
+          PPTX Decks
+        </button>
+<button class="filter-pill px-4 py-2 rounded-full font-label text-xs font-medium transition-all duration-200 bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface" data-filter="Compilation" type="button">
+          Compiled Docs
+        </button>
+</div>
+<!-- Search Bar -->
+<div class="relative w-full md:w-80">
+<span class="material-symbols-outlined text-[18px] text-outline absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
+<input class="w-full pl-10 pr-4 py-2.5 bg-surface-container-lowest rounded-xl text-sm font-body text-on-surface placeholder:text-outline ring-1 ring-outline-variant/20 focus:ring-2 focus:ring-primary focus:outline-none transition-all" id="history-search" placeholder="Search documents, decks..." type="text"/>
+</div>
+</section>
+<!-- History Table / Card List -->
+<section class="bg-surface-container-low rounded-xl p-3 sm:p-4">
+<!-- Column Headers (Desktop) -->
+<div class="hidden lg:grid lg:grid-cols-12 gap-4 px-5 py-3 font-label text-xs font-semibold text-on-surface-variant tracking-wide">
+<div class="col-span-4">Document / Deck Name</div>
+<div class="col-span-2">Type</div>
+<div class="col-span-2">Count</div>
+<div class="col-span-2">Timestamp</div>
+<div class="col-span-2 text-right">Actions</div>
+</div>
+<!-- Job Rows -->
+<div class="space-y-2.5" id="history-list">
+<!-- Entry 1: JEE_Physics_Paper_2024.pdf -->
+<article class="history-row group bg-surface-container-lowest rounded-xl px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center transition-all duration-200 hover:bg-surface-bright" data-name="JEE_Physics_Paper_2024.pdf" data-type="Extraction">
+<div class="lg:col-span-4 flex items-start sm:items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-primary-fixed/60 text-primary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">picture_as_pdf</span>
+</div>
+<div class="min-w-0">
+<h2 class="font-body font-semibold text-sm text-on-surface truncate">JEE_Physics_Paper_2024.pdf</h2>
+<div class="flex items-center gap-2 mt-1 lg:hidden">
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-primary-fixed text-on-primary-fixed font-label text-[11px] font-medium">Extraction</span>
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-tertiary-fixed text-on-tertiary-fixed font-label text-[11px] font-medium">Needs Review</span>
+</div>
+</div>
+</div>
+<div class="lg:col-span-2 hidden lg:flex items-center gap-2">
+<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-primary-fixed/70 text-on-primary-fixed font-label text-xs font-medium">Extraction</span>
+</div>
+<div class="lg:col-span-2 flex flex-col">
+<span class="font-body text-sm font-medium text-on-surface">42 Qs</span>
+<span class="font-label text-xs text-tertiary flex items-center gap-1 mt-0.5">
+<span class="material-symbols-outlined text-[14px]">warning</span>
+              2 OCR warnings
+            </span>
+</div>
+<div class="lg:col-span-2 flex flex-col gap-1">
+<span class="font-label text-xs text-on-surface-variant">Oct 24, 2024 · 2:14 PM</span>
+<span class="hidden lg:inline-flex w-fit items-center gap-1 px-2 py-0.5 rounded bg-tertiary-fixed text-on-tertiary-fixed font-label text-[11px] font-semibold">
+              Needs Review
+            </span>
+</div>
+<div class="lg:col-span-2 flex items-center justify-start lg:justify-end gap-1.5">
+<button class="px-3 py-1.5 rounded-lg bg-surface-container-high text-primary font-label text-xs font-semibold hover:bg-primary-fixed transition-colors" onclick="handleAction('Re-open in Editor', 'JEE_Physics_Paper_2024.pdf')" type="button">
+              Re-open in Editor
+            </button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-colors" onclick="handleAction('Download', 'JEE_Physics_Paper_2024.pdf')" title="Download" type="button">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors" onclick="deleteRow(this, 'JEE_Physics_Paper_2024.pdf')" title="Delete" type="button">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+</article>
+<!-- Entry 2: Physics_Master_Deck_Q1-25.pptx -->
+<article class="history-row group bg-surface-container-lowest rounded-xl px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center transition-all duration-200 hover:bg-surface-bright" data-name="Physics_Master_Deck_Q1-25.pptx" data-type="PPTX">
+<div class="lg:col-span-4 flex items-start sm:items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-tertiary-fixed/70 text-on-tertiary-fixed-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">slideshow</span>
+</div>
+<div class="min-w-0">
+<h2 class="font-body font-semibold text-sm text-on-surface truncate">Physics_Master_Deck_Q1-25.pptx</h2>
+<div class="flex items-center gap-2 mt-1 lg:hidden">
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-tertiary-fixed/60 text-on-tertiary-fixed font-label text-[11px] font-medium">PPTX</span>
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-medium">Completed</span>
+</div>
+</div>
+</div>
+<div class="lg:col-span-2 hidden lg:flex items-center gap-2">
+<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-tertiary-fixed/60 text-on-tertiary-fixed font-label text-xs font-medium">PPTX</span>
+</div>
+<div class="lg:col-span-2 flex flex-col">
+<span class="font-body text-sm font-medium text-on-surface">25 slides</span>
+<span class="font-label text-xs text-on-surface-variant mt-0.5">16:9 Widescreen</span>
+</div>
+<div class="lg:col-span-2 flex flex-col gap-1">
+<span class="font-label text-xs text-on-surface-variant">Oct 23, 2024 · 5:40 PM</span>
+<span class="hidden lg:inline-flex w-fit items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-semibold">
+              Completed
+            </span>
+</div>
+<div class="lg:col-span-2 flex items-center justify-start lg:justify-end gap-1.5">
+<button class="px-3 py-1.5 rounded-lg bg-surface-container-high text-primary font-label text-xs font-semibold hover:bg-primary-fixed transition-colors" onclick="handleAction('Re-open in Editor', 'Physics_Master_Deck_Q1-25.pptx')" type="button">
+              Re-open in Editor
+            </button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-colors" onclick="handleAction('Download', 'Physics_Master_Deck_Q1-25.pptx')" title="Download" type="button">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors" onclick="deleteRow(this, 'Physics_Master_Deck_Q1-25.pptx')" title="Delete" type="button">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+</article>
+<!-- Entry 3: Combined_Science_Bank_2024.docx -->
+<article class="history-row group bg-surface-container-lowest rounded-xl px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center transition-all duration-200 hover:bg-surface-bright" data-name="Combined_Science_Bank_2024.docx" data-type="Compilation">
+<div class="lg:col-span-4 flex items-start sm:items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-secondary-container text-on-secondary-fixed-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">library_books</span>
+</div>
+<div class="min-w-0">
+<h2 class="font-body font-semibold text-sm text-on-surface truncate">Combined_Science_Bank_2024.docx</h2>
+<div class="flex items-center gap-2 mt-1 lg:hidden">
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-medium">Compilation</span>
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-medium">Completed</span>
+</div>
+</div>
+</div>
+<div class="lg:col-span-2 hidden lg:flex items-center gap-2">
+<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-secondary-container text-on-secondary-fixed font-label text-xs font-medium">Compilation</span>
+</div>
+<div class="lg:col-span-2 flex flex-col">
+<span class="font-body text-sm font-medium text-on-surface">80 Qs</span>
+<span class="font-label text-xs text-on-surface-variant mt-0.5">3 source papers</span>
+</div>
+<div class="lg:col-span-2 flex flex-col gap-1">
+<span class="font-label text-xs text-on-surface-variant">Oct 21, 2024 · 11:05 AM</span>
+<span class="hidden lg:inline-flex w-fit items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-semibold">
+              Completed
+            </span>
+</div>
+<div class="lg:col-span-2 flex items-center justify-start lg:justify-end gap-1.5">
+<button class="px-3 py-1.5 rounded-lg bg-surface-container-high text-primary font-label text-xs font-semibold hover:bg-primary-fixed transition-colors" onclick="handleAction('Re-open in Editor', 'Combined_Science_Bank_2024.docx')" type="button">
+              Re-open in Editor
+            </button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-colors" onclick="handleAction('Download', 'Combined_Science_Bank_2024.docx')" title="Download" type="button">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors" onclick="deleteRow(this, 'Combined_Science_Bank_2024.docx')" title="Delete" type="button">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+</article>
+<!-- Entry 4: NEET_Biology_Mock_Set_B.pdf -->
+<article class="history-row group bg-surface-container-lowest rounded-xl px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center transition-all duration-200 hover:bg-surface-bright" data-name="NEET_Biology_Mock_Set_B.pdf" data-type="Extraction">
+<div class="lg:col-span-4 flex items-start sm:items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-primary-fixed/60 text-primary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">picture_as_pdf</span>
+</div>
+<div class="min-w-0">
+<h2 class="font-body font-semibold text-sm text-on-surface truncate">NEET_Biology_Mock_Set_B.pdf</h2>
+<div class="flex items-center gap-2 mt-1 lg:hidden">
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-primary-fixed text-on-primary-fixed font-label text-[11px] font-medium">Extraction</span>
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-medium">Completed</span>
+</div>
+</div>
+</div>
+<div class="lg:col-span-2 hidden lg:flex items-center gap-2">
+<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-primary-fixed/70 text-on-primary-fixed font-label text-xs font-medium">Extraction</span>
+</div>
+<div class="lg:col-span-2 flex flex-col">
+<span class="font-body text-sm font-medium text-on-surface">90 Qs</span>
+<span class="font-label text-xs text-on-surface-variant mt-0.5">Clean OCR</span>
+</div>
+<div class="lg:col-span-2 flex flex-col gap-1">
+<span class="font-label text-xs text-on-surface-variant">Oct 19, 2024 · 4:52 PM</span>
+<span class="hidden lg:inline-flex w-fit items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-semibold">
+              Completed
+            </span>
+</div>
+<div class="lg:col-span-2 flex items-center justify-start lg:justify-end gap-1.5">
+<button class="px-3 py-1.5 rounded-lg bg-surface-container-high text-primary font-label text-xs font-semibold hover:bg-primary-fixed transition-colors" onclick="handleAction('Re-open in Editor', 'NEET_Biology_Mock_Set_B.pdf')" type="button">
+              Re-open in Editor
+            </button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-colors" onclick="handleAction('Download', 'NEET_Biology_Mock_Set_B.pdf')" title="Download" type="button">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors" onclick="deleteRow(this, 'NEET_Biology_Mock_Set_B.pdf')" title="Delete" type="button">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+</article>
+<!-- Entry 5: Organic_Chemistry_Mechanisms.pptx -->
+<article class="history-row group bg-surface-container-lowest rounded-xl px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center transition-all duration-200 hover:bg-surface-bright" data-name="Organic_Chemistry_Mechanisms.pptx" data-type="PPTX">
+<div class="lg:col-span-4 flex items-start sm:items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-tertiary-fixed/70 text-on-tertiary-fixed-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">slideshow</span>
+</div>
+<div class="min-w-0">
+<h2 class="font-body font-semibold text-sm text-on-surface truncate">Organic_Chemistry_Mechanisms.pptx</h2>
+<div class="flex items-center gap-2 mt-1 lg:hidden">
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-tertiary-fixed/60 text-on-tertiary-fixed font-label text-[11px] font-medium">PPTX</span>
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-tertiary-fixed text-on-tertiary-fixed font-label text-[11px] font-medium">Needs Review</span>
+</div>
+</div>
+</div>
+<div class="lg:col-span-2 hidden lg:flex items-center gap-2">
+<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-tertiary-fixed/60 text-on-tertiary-fixed font-label text-xs font-medium">PPTX</span>
+</div>
+<div class="lg:col-span-2 flex flex-col">
+<span class="font-body text-sm font-medium text-on-surface">18 slides</span>
+<span class="font-label text-xs text-tertiary flex items-center gap-1 mt-0.5">
+<span class="material-symbols-outlined text-[14px]">warning</span>
+              1 formula overflow
+            </span>
+</div>
+<div class="lg:col-span-2 flex flex-col gap-1">
+<span class="font-label text-xs text-on-surface-variant">Oct 17, 2024 · 9:30 AM</span>
+<span class="hidden lg:inline-flex w-fit items-center px-2 py-0.5 rounded bg-tertiary-fixed text-on-tertiary-fixed font-label text-[11px] font-semibold">
+              Needs Review
+            </span>
+</div>
+<div class="lg:col-span-2 flex items-center justify-start lg:justify-end gap-1.5">
+<button class="px-3 py-1.5 rounded-lg bg-surface-container-high text-primary font-label text-xs font-semibold hover:bg-primary-fixed transition-colors" onclick="handleAction('Re-open in Editor', 'Organic_Chemistry_Mechanisms.pptx')" type="button">
+              Re-open in Editor
+            </button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-colors" onclick="handleAction('Download', 'Organic_Chemistry_Mechanisms.pptx')" title="Download" type="button">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors" onclick="deleteRow(this, 'Organic_Chemistry_Mechanisms.pptx')" title="Delete" type="button">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+</article>
+<!-- Entry 6: Calculus_Archive_2023_2024.docx -->
+<article class="history-row group bg-surface-container-lowest rounded-xl px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center transition-all duration-200 hover:bg-surface-bright" data-name="Calculus_Archive_2023_2024.docx" data-type="Compilation">
+<div class="lg:col-span-4 flex items-start sm:items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-secondary-container text-on-secondary-fixed-variant flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">library_books</span>
+</div>
+<div class="min-w-0">
+<h2 class="font-body font-semibold text-sm text-on-surface truncate">Calculus_Archive_2023_2024.docx</h2>
+<div class="flex items-center gap-2 mt-1 lg:hidden">
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-medium">Compilation</span>
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-medium">Completed</span>
+</div>
+</div>
+</div>
+<div class="lg:col-span-2 hidden lg:flex items-center gap-2">
+<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-secondary-container text-on-secondary-fixed font-label text-xs font-medium">Compilation</span>
+</div>
+<div class="lg:col-span-2 flex flex-col">
+<span class="font-body text-sm font-medium text-on-surface">120 Qs</span>
+<span class="font-label text-xs text-on-surface-variant mt-0.5">5 source papers</span>
+</div>
+<div class="lg:col-span-2 flex flex-col gap-1">
+<span class="font-label text-xs text-on-surface-variant">Oct 14, 2024 · 3:18 PM</span>
+<span class="hidden lg:inline-flex w-fit items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-semibold">
+              Completed
+            </span>
+</div>
+<div class="lg:col-span-2 flex items-center justify-start lg:justify-end gap-1.5">
+<button class="px-3 py-1.5 rounded-lg bg-surface-container-high text-primary font-label text-xs font-semibold hover:bg-primary-fixed transition-colors" onclick="handleAction('Re-open in Editor', 'Calculus_Archive_2023_2024.docx')" type="button">
+              Re-open in Editor
+            </button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-colors" onclick="handleAction('Download', 'Calculus_Archive_2023_2024.docx')" title="Download" type="button">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors" onclick="deleteRow(this, 'Calculus_Archive_2023_2024.docx')" title="Delete" type="button">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+</article>
+<!-- Entry 7: Thermodynamics_Lecture_Notes.pdf -->
+<article class="history-row group bg-surface-container-lowest rounded-xl px-5 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center transition-all duration-200 hover:bg-surface-bright" data-name="Thermodynamics_Lecture_Notes.pdf" data-type="Extraction">
+<div class="lg:col-span-4 flex items-start sm:items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-primary-fixed/60 text-primary flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">picture_as_pdf</span>
+</div>
+<div class="min-w-0">
+<h2 class="font-body font-semibold text-sm text-on-surface truncate">Thermodynamics_Lecture_Notes.pdf</h2>
+<div class="flex items-center gap-2 mt-1 lg:hidden">
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-primary-fixed text-on-primary-fixed font-label text-[11px] font-medium">Extraction</span>
+<span class="inline-flex items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-medium">Completed</span>
+</div>
+</div>
+</div>
+<div class="lg:col-span-2 hidden lg:flex items-center gap-2">
+<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-primary-fixed/70 text-on-primary-fixed font-label text-xs font-medium">Extraction</span>
+</div>
+<div class="lg:col-span-2 flex flex-col">
+<span class="font-body text-sm font-medium text-on-surface">34 Qs</span>
+<span class="font-label text-xs text-on-surface-variant mt-0.5">Clean OCR</span>
+</div>
+<div class="lg:col-span-2 flex flex-col gap-1">
+<span class="font-label text-xs text-on-surface-variant">Oct 11, 2024 · 6:05 PM</span>
+<span class="hidden lg:inline-flex w-fit items-center px-2 py-0.5 rounded bg-secondary-container text-on-secondary-fixed font-label text-[11px] font-semibold">
+              Completed
+            </span>
+</div>
+<div class="lg:col-span-2 flex items-center justify-start lg:justify-end gap-1.5">
+<button class="px-3 py-1.5 rounded-lg bg-surface-container-high text-primary font-label text-xs font-semibold hover:bg-primary-fixed transition-colors" onclick="handleAction('Re-open in Editor', 'Thermodynamics_Lecture_Notes.pdf')" type="button">
+              Re-open in Editor
+            </button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-colors" onclick="handleAction('Download', 'Thermodynamics_Lecture_Notes.pdf')" title="Download" type="button">
+<span class="material-symbols-outlined text-[18px]">download</span>
+</button>
+<button class="p-2 rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors" onclick="deleteRow(this, 'Thermodynamics_Lecture_Notes.pdf')" title="Delete" type="button">
+<span class="material-symbols-outlined text-[18px]">delete</span>
+</button>
+</div>
+</article>
+</div>
+<!-- Empty State -->
+<div class="hidden py-14 text-center" id="empty-state">
+<span class="material-symbols-outlined text-4xl text-outline mb-2">folder_off</span>
+<p class="font-headline text-lg font-semibold text-on-surface">No matching archival entries</p>
+<p class="font-body text-sm text-on-surface-variant mt-1">Try adjusting your search query or selecting a different filter.</p>
+</div>
+</section>
+</main>
+<!-- Toast Notification -->
+<div class="fixed bottom-6 right-6 z-50 hidden items-center gap-3 px-4 py-3 rounded-xl bg-inverse-surface text-inverse-on-surface font-label text-xs shadow-lg transition-all duration-200" id="toast">
+<span class="material-symbols-outlined text-[18px] text-inverse-primary">info</span>
+<span id="toast-message">Action triggered</span>
+</div>
+<script>
+    const filterPills = document.querySelectorAll('.filter-pill');
+    const searchInput = document.getElementById('history-search');
+    const historyList = document.getElementById('history-list');
+    const emptyState = document.getElementById('empty-state');
+    const jobCountLabel = document.getElementById('job-count-label');
+    let activeFilter = 'All';
+
+    function updateList() {
+      const query = searchInput.value.trim().toLowerCase();
+      const rows = document.querySelectorAll('.history-row');
+      let visibleCount = 0;
+
+      rows.forEach(row => {
+        const type = row.getAttribute('data-type');
+        const name = row.getAttribute('data-name').toLowerCase();
+        const matchesFilter = activeFilter === 'All' || type === activeFilter;
+        const matchesSearch = name.includes(query);
+
+        if (matchesFilter && matchesSearch) {
+          row.classList.remove('hidden');
+          visibleCount++;
+        } else {
+          row.classList.add('hidden');
+        }
+      });
+
+      emptyState.classList.toggle('hidden', visibleCount > 0);
+      jobCountLabel.textContent = `${rows.length} archived job${rows.length === 1 ? '' : 's'}`;
+    }
+
+    filterPills.forEach(pill => {
+      pill.addEventListener('click', () => {
+        activeFilter = pill.getAttribute('data-filter');
+        filterPills.forEach(p => {
+          p.classList.remove('bg-primary', 'text-on-primary', 'shadow-sm', 'font-semibold');
+          p.classList.add('bg-surface-container-low', 'text-on-surface-variant', 'font-medium');
+        });
+        pill.classList.remove('bg-surface-container-low', 'text-on-surface-variant', 'font-medium');
+        pill.classList.add('bg-primary', 'text-on-primary', 'shadow-sm', 'font-semibold');
+        updateList();
+      });
+    });
+
+    searchInput.addEventListener('input', updateList);
+
+    let toastTimeout;
+    function showToast(message) {
+      const toast = document.getElementById('toast');
+      const toastMsg = document.getElementById('toast-message');
+      toastMsg.textContent = message;
+      toast.classList.remove('hidden');
+      toast.classList.add('flex');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toast.classList.add('hidden');
+        toast.classList.remove('flex');
+      }, 2800);
+    }
+
+    function handleAction(action, filename) {
+      showToast(`${action}: ${filename}`);
+    }
+
+    function deleteRow(btn, filename) {
+      const row = btn.closest('.history-row');
+      row.style.opacity = '0';
+      row.style.transform = 'translateY(-4px)';
+      setTimeout(() => {
+        row.remove();
+        updateList();
+        showToast(`Removed ${filename} from history`);
+      }, 180);
+    }
+  </script>
+</body></html>

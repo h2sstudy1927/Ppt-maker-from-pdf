@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Alexandria — Question Extractor</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Serif:ital,wght@0,400;0,600;0,700;1,400&amp;family=Public+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "inverse-on-surface": "#f3effc",
+            "on-secondary-container": "#00714d",
+            "secondary-fixed": "#6ffbbe",
+            "secondary": "#006c49",
+            "on-tertiary-fixed": "#2a1700",
+            "on-primary-fixed": "#0f0069",
+            "on-secondary": "#ffffff",
+            "on-primary-fixed-variant": "#3323cc",
+            "primary-container": "#4f46e5",
+            "secondary-fixed-dim": "#4edea3",
+            "on-tertiary-fixed-variant": "#653e00",
+            "tertiary-fixed-dim": "#ffb95f",
+            "on-tertiary-container": "#ffd4a4",
+            "surface-variant": "#e4e1ee",
+            "outline": "#777587",
+            "surface-bright": "#fcf8ff",
+            "on-secondary-fixed-variant": "#005236",
+            "secondary-container": "#6cf8bb",
+            "on-secondary-fixed": "#002113",
+            "inverse-primary": "#c3c0ff",
+            "tertiary-fixed": "#ffddb8",
+            "surface-container": "#f0ecf9",
+            "on-primary": "#ffffff",
+            "on-surface-variant": "#464555",
+            "primary": "#3525cd",
+            "surface": "#fcf8ff",
+            "background": "#fcf8ff",
+            "error": "#ba1a1a",
+            "surface-tint": "#4d44e3",
+            "on-error": "#ffffff",
+            "on-primary-container": "#dad7ff",
+            "error-container": "#ffdad6",
+            "surface-container-low": "#f5f2ff",
+            "primary-fixed": "#e2dfff",
+            "on-surface": "#1b1b24",
+            "surface-dim": "#dcd8e5",
+            "surface-container-high": "#eae6f4",
+            "surface-container-highest": "#e4e1ee",
+            "accent-coral": "#F43F5E",
+            "outline-variant": "#c7c4d8",
+            "inverse-surface": "#302f39",
+            "surface-container-lowest": "#ffffff",
+            "tertiary": "#684000",
+            "on-error-container": "#93000a",
+            "primary-fixed-dim": "#c3c0ff",
+            "on-background": "#1b1b24",
+            "on-tertiary": "#ffffff",
+            "tertiary-container": "#885500"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {},
+          "fontFamily": {
+            "headline": [
+              "Noto Serif"
+            ],
+            "display": [
+              "Noto Serif"
+            ],
+            "body": [
+              "Inter"
+            ],
+            "label": [
+              "Public Sans"
+            ]
+          },
+          "fontSize": {}
+        },
+      },
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+    }
+    .editable-field:focus {
+      outline: none;
+      background-color: #ffffff;
+      box-shadow: 0 0 0 1.5px #3525cd;
+      border-radius: 0.25rem;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased min-h-screen flex flex-col">
+<!-- TopNavBar -->
+<header class="sticky top-0 z-40 w-full bg-surface-container-low dark:bg-inverse-surface">
+<nav class="flex justify-between items-center w-full px-8 max-w-7xl mx-auto h-16">
+<div class="flex items-center gap-10">
+<a class="text-xl font-headline font-bold text-on-surface dark:text-inverse-on-surface tracking-tight" href="#">Alexandria</a>
+<div class="hidden md:flex items-center gap-8 font-label text-sm">
+<a class="text-primary dark:text-inverse-primary font-semibold hover:text-primary dark:hover:text-inverse-primary transition-colors duration-200 active:scale-[0.98]" href="#">Question Extractor</a>
+<a class="text-on-surface-variant dark:text-surface-variant hover:text-primary dark:hover:text-inverse-primary transition-colors duration-200 active:scale-[0.98]" href="#">PPT Inserter</a>
+<a class="text-on-surface-variant dark:text-surface-variant hover:text-primary dark:hover:text-inverse-primary transition-colors duration-200 active:scale-[0.98]" href="#">Compilation</a>
+<a class="text-on-surface-variant dark:text-surface-variant hover:text-primary dark:hover:text-inverse-primary transition-colors duration-200 active:scale-[0.98]" href="#">History</a>
+</div>
+</div>
+<div class="flex items-center gap-3">
+<span class="font-label text-xs text-on-surface-variant bg-surface-container-high px-2.5 py-1 rounded-full">Editorial Workspace</span>
+<div class="w-8 h-8 rounded-full bg-primary-fixed text-on-primary-fixed font-label font-semibold text-xs flex items-center justify-center">DR</div>
+</div>
+</nav>
+</header>
+<!-- Main Content -->
+<main class="flex-1 w-full max-w-7xl mx-auto px-8 py-8 flex flex-col gap-6 pb-28">
+<!-- Page Header -->
+<div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+<div>
+<p class="font-label text-xs text-tertiary font-semibold tracking-wide mb-1">Source Ingestion &amp; OCR Verification</p>
+<h1 class="font-headline text-3xl font-bold text-on-surface tracking-tight">Question Extractor</h1>
+</div>
+<div class="flex items-center gap-2 font-label text-xs text-on-surface-variant">
+<span class="material-symbols-outlined text-base text-primary">verified</span>
+<span>Auto-saving to active archive</span>
+</div>
+</div>
+<!-- Top Section: Multi-File Upload Dropzone + File Queue & Progress -->
+<section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+<!-- Dropzone -->
+<div class="lg:col-span-5 bg-surface-container-lowest rounded-xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-colors duration-200 hover:bg-surface-container-low border border-dashed border-outline-variant/40" id="dropzone">
+<div class="w-11 h-11 rounded-full bg-primary-fixed/60 text-primary flex items-center justify-center mb-3">
+<span class="material-symbols-outlined text-2xl">upload_file</span>
+</div>
+<p class="font-headline text-base font-semibold text-on-surface mb-1">Drop examination papers here</p>
+<p class="font-body text-xs text-on-surface-variant mb-4">Supports PDF, DOCX, and scanned multi-column PDFs up to 150 MB</p>
+<label class="font-label text-xs font-semibold text-primary bg-surface-container-high hover:bg-primary-fixed/70 px-4 py-2 rounded-lg cursor-pointer transition-colors">
+          Browse Files
+          <input accept=".pdf,.docx" class="hidden" multiple="" type="file"/>
+</label>
+</div>
+<!-- Uploaded Files & Progress -->
+<div class="lg:col-span-7 bg-surface-container-low rounded-xl p-6 flex flex-col justify-between gap-4">
+<div class="flex items-center justify-between">
+<h2 class="font-label text-xs font-semibold text-on-surface-variant uppercase tracking-wider">Queued Documents (2)</h2>
+<span class="font-label text-xs text-primary font-medium">OCR Engine v4.2</span>
+</div>
+<div class="flex flex-col gap-2.5">
+<!-- File 1 -->
+<div class="bg-surface-container-lowest rounded-lg px-4 py-3 flex items-center justify-between">
+<div class="flex items-center gap-3 min-w-0">
+<span class="material-symbols-outlined text-primary text-xl">picture_as_pdf</span>
+<div class="min-w-0">
+<p class="font-body text-sm font-medium text-on-surface truncate">JEE_Physics_Paper_2024.pdf</p>
+<p class="font-label text-xs text-on-surface-variant">42 pages • Scanned PDF • 18.4 MB</p>
+</div>
+</div>
+<span class="font-label text-xs font-medium text-primary bg-primary-fixed/50 px-2.5 py-1 rounded-full">Processing</span>
+</div>
+<!-- File 2 -->
+<div class="bg-surface-container-lowest rounded-lg px-4 py-3 flex items-center justify-between">
+<div class="flex items-center gap-3 min-w-0">
+<span class="material-symbols-outlined text-secondary text-xl">description</span>
+<div class="min-w-0">
+<p class="font-body text-sm font-medium text-on-surface truncate">Math_Set_B.docx</p>
+<p class="font-label text-xs text-on-surface-variant">16 pages • Native DOCX • 2.1 MB</p>
+</div>
+</div>
+<span class="font-label text-xs font-medium text-on-secondary-container bg-secondary-container px-2.5 py-1 rounded-full">Queued</span>
+</div>
+</div>
+<!-- Progress Bar -->
+<div class="pt-1">
+<div class="flex items-center justify-between mb-1.5">
+<span class="font-label text-xs font-medium text-on-surface">Extracting page 14 of 42 — 33%</span>
+<span class="font-label text-xs text-on-surface-variant">~45s remaining</span>
+</div>
+<div class="w-full h-2 bg-surface-container-highest rounded-full overflow-hidden">
+<div class="h-full bg-gradient-to-r from-primary to-primary-container rounded-full transition-all duration-500" style="width: 33%"></div>
+</div>
+</div>
+</div>
+</section>
+<!-- Extraction Options Bar -->
+<section class="bg-surface-container-low rounded-xl px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+<div class="flex flex-wrap items-center gap-5">
+<label class="flex items-center gap-2.5 cursor-pointer select-none">
+<input checked="" class="rounded text-primary focus:ring-primary/30 border-outline-variant" type="checkbox"/>
+<span class="font-label text-sm text-on-surface">Exclude Hindi Text</span>
+</label>
+<label class="flex items-center gap-2.5 cursor-pointer select-none">
+<input checked="" class="rounded text-primary focus:ring-primary/30 border-outline-variant" type="checkbox"/>
+<span class="font-label text-sm text-on-surface">Ignore Handwritten Marks</span>
+</label>
+<label class="flex items-center gap-2.5 cursor-pointer select-none">
+<input checked="" class="rounded text-primary focus:ring-primary/30 border-outline-variant" type="checkbox"/>
+<span class="font-label text-sm text-on-surface">Preserve Math &amp; Tables</span>
+</label>
+<label class="flex items-center gap-2.5 cursor-pointer select-none">
+<input checked="" class="rounded text-primary focus:ring-primary/30 border-outline-variant" type="checkbox"/>
+<span class="font-label text-sm text-on-surface">Detect Shared Passages</span>
+</label>
+</div>
+<button class="bg-gradient-to-r from-primary to-primary-container text-on-primary font-label text-sm font-semibold px-5 py-2.5 rounded-lg flex items-center gap-2 hover:opacity-95 transition-opacity active:scale-[0.98]" type="button">
+<span class="material-symbols-outlined text-lg">auto_fix_high</span>
+<span>Extract Questions</span>
+</button>
+</section>
+<!-- Split-Pane Quality Control Workspace -->
+<section class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+<!-- Left Pane: Original Source Preview -->
+<div class="lg:col-span-5 bg-surface-container-low rounded-xl p-5 flex flex-col gap-4">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-on-surface-variant text-lg">document_scanner</span>
+<h2 class="font-headline text-base font-bold text-on-surface">Original Source Preview</h2>
+</div>
+<div class="flex items-center gap-1.5 font-label text-xs text-on-surface-variant bg-surface-container-lowest px-2.5 py-1 rounded-lg">
+<button class="hover:text-primary" type="button"><span class="material-symbols-outlined text-base">chevron_left</span></button>
+<span>Page 14 / 42</span>
+<button class="hover:text-primary" type="button"><span class="material-symbols-outlined text-base">chevron_right</span></button>
+</div>
+</div>
+<!-- Simulated Scanned Question Paper Page -->
+<div class="bg-surface-container-lowest rounded-lg p-6 shadow-sm relative overflow-hidden font-headline text-on-surface/90 text-sm leading-relaxed select-none">
+<div class="flex justify-between items-center text-[11px] font-label text-on-surface-variant pb-3 mb-4 border-b border-outline-variant/20">
+<span>JEE (MAIN) — PHYSICS PAPER</span>
+<span>SECTION A • SET B</span>
+</div>
+<!-- Passage Header -->
+<div class="mb-4 p-3 bg-surface-container-low/60 rounded">
+<p class="font-label text-[11px] font-semibold text-on-surface-variant uppercase mb-1">Paragraph for Q.12 &amp; Q.13</p>
+<p class="text-xs leading-relaxed">A particle of mass <span class="italic">m</span> = 2 kg moves along the x-axis under a conservative force. Its velocity-time relation is given by <span class="font-mono text-xs bg-tertiary-fixed/40 px-1 rounded">v = u + at</span> where <span class="italic">u</span> = 4 m/s and <span class="italic">a</span> = 2 m/s².</p>
+</div>
+<!-- Scanned Q12 -->
+<div class="mb-5 relative">
+<p class="font-semibold mb-1.5">12. Calculate the displacement of the particle during the first 3 seconds of motion.</p>
+<div class="grid grid-cols-2 gap-1.5 text-xs pl-3">
+<span>(A) 15 m</span>
+<span>(B) 21 m</span>
+<span>(C) 24 m</span>
+<span>(D) 30 m</span>
+</div>
+<!-- Handwritten / Crossed-out mark simulation -->
+<div class="mt-2 flex items-center gap-2 text-[11px] font-label text-tertiary italic">
+<span class="line-through text-error/70">s = ut + 1/2at² = 12 + 9</span>
+<span class="bg-tertiary-fixed/50 text-on-tertiary-fixed px-1.5 py-0.5 rounded">Ignored handwritten note</span>
+</div>
+</div>
+<!-- Scanned Q13 -->
+<div class="mb-5">
+<p class="font-semibold mb-1.5">13. What is the kinetic energy of the particle at t = 3 s?</p>
+<div class="grid grid-cols-2 gap-1.5 text-xs pl-3">
+<span>(A) 64 J</span>
+<span>(B) 100 J</span>
+<span>(C) 144 J</span>
+<span>(D) 196 J</span>
+</div>
+</div>
+<!-- Scanned Q14 with missing option D -->
+<div class="opacity-85">
+<p class="font-semibold mb-1.5">14. A uniform rod of length L and mass M is pivoted at one end. Its moment of inertia about the pivot is:</p>
+<div class="grid grid-cols-2 gap-1.5 text-xs pl-3">
+<span>(A) ML² / 12</span>
+<span>(B) ML² / 3</span>
+<span>(C) ML² / 2</span>
+<span class="text-error/80 italic">[smudged / cut off]</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Right Pane: Extracted Questions & Quality Control -->
+<div class="lg:col-span-7 bg-surface-container-low rounded-xl p-5 flex flex-col gap-4">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-lg">fact_check</span>
+<h2 class="font-headline text-base font-bold text-on-surface">Extracted Questions &amp; Quality Control</h2>
+</div>
+<span class="font-label text-xs text-on-surface-variant">Click any text to edit inline</span>
+</div>
+<!-- Warning Banner -->
+<div class="bg-error-container text-on-error-container rounded-lg px-4 py-3 flex items-center justify-between gap-3">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-xl">warning</span>
+<div>
+<p class="font-label text-sm font-semibold">Question 14: Missing Option (D)</p>
+<p class="font-body text-xs opacity-90">OCR could not detect Option (D) due to page margin cutoff. Please enter manually.</p>
+</div>
+</div>
+<a class="font-label text-xs font-semibold underline whitespace-nowrap" href="#q14">Jump to Q14</a>
+</div>
+<!-- Question Cards -->
+<div class="flex flex-col gap-4">
+<!-- Question 12 Card (Linked to Shared Passage + Amber OCR Highlight) -->
+<article class="bg-surface-container-lowest rounded-xl p-5 flex flex-col gap-3">
+<div class="flex items-center justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-label text-xs font-bold text-primary bg-primary-fixed/60 px-2.5 py-0.5 rounded-full">Question 12</span>
+<span class="font-label text-xs font-medium text-on-tertiary-fixed bg-tertiary-fixed px-2.5 py-0.5 rounded-full flex items-center gap-1">
+<span class="material-symbols-outlined text-sm">link</span>
+                  Shared Passage #1
+                </span>
+</div>
+<span class="font-label text-xs text-on-surface-variant">Confidence: 94%</span>
+</div>
+<!-- Amber OCR Highlight -->
+<div class="bg-tertiary-fixed/40 text-on-tertiary-fixed rounded-lg px-3 py-2 flex items-center justify-between text-xs font-label">
+<span><strong>Check OCR: v = u + at</strong> — Verify equation variables from linked passage.</span>
+<button class="text-on-tertiary-fixed-variant underline font-semibold ml-2" type="button">Confirm</button>
+</div>
+<div class="editable-field font-headline text-base text-on-surface leading-relaxed p-1.5 -m-1.5" contenteditable="true">
+              Calculate the displacement of the particle during the first 3 seconds of motion.
+            </div>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(A)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">15 m</span>
+</div>
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(B)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">21 m</span>
+</div>
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(C)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">24 m</span>
+</div>
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(D)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">30 m</span>
+</div>
+</div>
+</article>
+<!-- Question 13 Card (Linked to Shared Passage) -->
+<article class="bg-surface-container-lowest rounded-xl p-5 flex flex-col gap-3">
+<div class="flex items-center justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-label text-xs font-bold text-primary bg-primary-fixed/60 px-2.5 py-0.5 rounded-full">Question 13</span>
+<span class="font-label text-xs font-medium text-on-tertiary-fixed bg-tertiary-fixed px-2.5 py-0.5 rounded-full flex items-center gap-1">
+<span class="material-symbols-outlined text-sm">link</span>
+                  Shared Passage #1
+                </span>
+</div>
+<span class="font-label text-xs text-on-surface-variant">Confidence: 99%</span>
+</div>
+<div class="editable-field font-headline text-base text-on-surface leading-relaxed p-1.5 -m-1.5" contenteditable="true">
+              What is the kinetic energy of the particle at t = 3 s?
+            </div>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(A)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">64 J</span>
+</div>
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(B)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">100 J</span>
+</div>
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(C)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">144 J</span>
+</div>
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(D)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">196 J</span>
+</div>
+</div>
+</article>
+<!-- Question 14 Card (Missing Option D) -->
+<article class="bg-surface-container-lowest rounded-xl p-5 flex flex-col gap-3" id="q14">
+<div class="flex items-center justify-between gap-2">
+<div class="flex items-center gap-2">
+<span class="font-label text-xs font-bold text-primary bg-primary-fixed/60 px-2.5 py-0.5 rounded-full">Question 14</span>
+<span class="font-label text-xs font-medium text-on-error-container bg-error-container px-2.5 py-0.5 rounded-full">Action Required</span>
+</div>
+<span class="font-label text-xs text-on-surface-variant">Confidence: 81%</span>
+</div>
+<div class="editable-field font-headline text-base text-on-surface leading-relaxed p-1.5 -m-1.5" contenteditable="true">
+              A uniform rod of length L and mass M is pivoted at one end. Its moment of inertia about the pivot is:
+            </div>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(A)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">ML² / 12</span>
+</div>
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(B)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">ML² / 3</span>
+</div>
+<div class="bg-surface-container-low rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-surface-variant">(C)</span>
+<span class="editable-field font-body text-sm text-on-surface flex-1 px-1" contenteditable="true">ML² / 2</span>
+</div>
+<div class="bg-error-container/50 rounded-lg px-3 py-2 flex items-center gap-2">
+<span class="font-label text-xs font-bold text-on-error-container">(D)</span>
+<input class="bg-transparent border-0 p-0 text-sm font-body text-on-surface placeholder:text-on-error-container/70 focus:ring-0 flex-1" placeholder="Enter missing Option (D)..." type="text"/>
+</div>
+</div>
+</article>
+</div>
+</div>
+</section>
+</main>
+<!-- Bottom Action Bar -->
+<footer class="fixed bottom-0 inset-x-0 z-30 bg-surface-container-lowest/85 backdrop-blur-xl">
+<div class="max-w-7xl mx-auto px-8 h-16 flex items-center justify-between">
+<p class="font-label text-xs text-on-surface-variant hidden sm:block">
+        14 of 42 pages processed • 3 questions shown in current viewport
+      </p>
+<div class="flex items-center gap-3 ml-auto">
+<button class="bg-surface-container-high text-primary font-label text-sm font-semibold px-5 py-2.5 rounded-lg hover:bg-primary-fixed/60 transition-colors active:scale-[0.98]" type="button">
+          Save Extracted Set
+        </button>
+<button class="bg-gradient-to-r from-primary to-primary-container text-on-primary font-label text-sm font-semibold px-5 py-2.5 rounded-lg flex items-center gap-2 hover:opacity-95 transition-opacity active:scale-[0.98]" type="button">
+<span>Send to PPT Inserter</span>
+<span class="material-symbols-outlined text-lg">arrow_forward</span>
+</button>
+</div>
+</div>
+</footer>
+</body></html>
