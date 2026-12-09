@@ -1,59 +1,44 @@
 import JSZip from 'jszip';
 import type {
+  BulkGenerationConfig,
+  CustomBoxRect,
   ExtractedQuestion,
-  OptionLabelStyle,
   OptionLayoutMode,
   PptxTemplate,
   SlideCustomStyle,
+  SlideElementRole,
+  SlideOverridePatch,
+  SlidePlaceholderMapping,
   TemplateSlide,
+  TemplateSlideElement,
   TemplateSlideImage,
   TemplateTextBox,
+  TextAlignMode,
   TextBoxPlacementMode,
+  VerticalAlignMode,
 } from '../types';
+import { splitScriptSegments } from './mathText';
+import {
+  buildQuestionSlideLines,
+  buildSlideDeckPlan,
+  computeIntelligentTextFit,
+  DEFAULT_BULK_CONFIG,
+  DEFAULT_OPTION_FONT_PT,
+  DEFAULT_QUESTION_FONT_PT,
+  formatOptionTag,
+  formatQuestionPrefix,
+  getPresetPlacementBox,
+  type SlideLineSpec,
+} from './slideDeckEngine';
+import { resolveEffectiveSlideConfig } from './slideCommandEngine';
+
+export { formatOptionTag, formatQuestionPrefix };
 
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const NS_REL = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const NS_CT = 'http://schemas.openxmlformats.org/package/2006/content-types';
-
-const SUPERSCRIPT_MAP: Record<string, string> = {
-  '⁰': '0',
-  '¹': '1',
-  '²': '2',
-  '³': '3',
-  '⁴': '4',
-  '⁵': '5',
-  '⁶': '6',
-  '⁷': '7',
-  '⁸': '8',
-  '⁹': '9',
-  '⁺': '+',
-  '⁻': '-',
-  '⁼': '=',
-  '⁽': '(',
-  '⁾': ')',
-  'ⁿ': 'n',
-  'ⁱ': 'i',
-};
-
-const SUBSCRIPT_MAP: Record<string, string> = {
-  '₀': '0',
-  '₁': '1',
-  '₂': '2',
-  '₃': '3',
-  '₄': '4',
-  '₅': '5',
-  '₆': '6',
-  '₇': '7',
-  '₈': '8',
-  '₉': '9',
-  '₊': '+',
-  '₋': '-',
-  '₌': '=',
-  '₍': '(',
-  '₎': ')',
-};
 
 const MIME_BY_EXT: Record<string, string> = {
   png: 'image/png',
@@ -160,6 +145,58 @@ function extractBgHexFromDoc(doc: Document): string | undefined {
   return undefined;
 }
 
+function classifyPictureRole(params: {
+  name: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  isBackground?: boolean;
+  hasAlphaTransparency?: boolean;
+  placeholderType?: string;
+}): SlideElementRole {
+  const {
+    name,
+    xPct,
+    yPct,
+    wPct,
+    hPct,
+    isBackground,
+    hasAlphaTransparency,
+    placeholderType,
+  } = params;
+  const lower = name.toLowerCase();
+
+  if (placeholderType === 'pic') return 'image';
+  if (isBackground || lower.includes('watermark') || hasAlphaTransparency) {
+    return 'watermark';
+  }
+  if (lower.includes('logo') || lower.includes('brand') || lower.includes('badge')) {
+    return 'logo';
+  }
+  if (yPct <= 8 && wPct >= 55 && hPct <= 20) return 'header';
+  if (yPct >= 80 && wPct >= 55 && hPct <= 22) return 'footer';
+  if (wPct >= 88 && hPct >= 88) return 'watermark';
+
+  const isNearCorner =
+    (xPct <= 15 || xPct + wPct >= 85) && (yPct <= 18 || yPct + hPct >= 82);
+  if (isNearCorner && wPct <= 26 && hPct <= 24) return 'logo';
+
+  // Centered medium/large graphic inside body is often a watermark
+  const centerX = xPct + wPct / 2;
+  const centerY = yPct + hPct / 2;
+  if (
+    Math.abs(centerX - 50) < 16 &&
+    Math.abs(centerY - 50) < 16 &&
+    wPct >= 25 &&
+    hPct >= 25
+  ) {
+    return 'watermark';
+  }
+
+  return 'image';
+}
+
 async function extractImagesFromPart(params: {
   zip: JSZip;
   partDoc: Document;
@@ -168,8 +205,20 @@ async function extractImagesFromPart(params: {
   slideW: number;
   slideH: number;
   mediaCache: Map<string, string>;
+  elementsOut?: TemplateSlideElement[];
+  sourceLabel?: string;
 }): Promise<TemplateSlideImage[]> {
-  const { zip, partDoc, partDir, rels, slideW, slideH, mediaCache } = params;
+  const {
+    zip,
+    partDoc,
+    partDir,
+    rels,
+    slideW,
+    slideH,
+    mediaCache,
+    elementsOut,
+    sourceLabel,
+  } = params;
   const images: TemplateSlideImage[] = [];
 
   // 1) Background blipFill (<p:bg> -> <a:blip r:embed="..."/>)
@@ -189,13 +238,17 @@ async function extractImagesFromPart(params: {
           wPct: 100,
           hPct: 100,
           isBackground: true,
+          role: 'watermark',
+          name: `${sourceLabel ?? 'Slide'} Background`,
         });
       }
     }
   }
 
   // 2) Picture shapes (<p:pic>)
-  for (const pic of findAllByLocalName(partDoc, 'pic')) {
+  const picList = findAllByLocalName(partDoc, 'pic');
+  for (let pIdx = 0; pIdx < picList.length; pIdx++) {
+    const pic = picList[pIdx];
     const blip = findFirstByLocalName(pic, 'blip');
     const rId =
       blip?.getAttributeNS(NS_R, 'embed') ?? blip?.getAttribute('r:embed');
@@ -203,6 +256,14 @@ async function extractImagesFromPart(params: {
     const targetPath = resolveZipPath(partDir, rels.get(rId)!.target);
     const src = await getMediaDataUrl(zip, targetPath, mediaCache);
     if (!src) continue;
+
+    const cNvPr = findFirstByLocalName(pic, 'cNvPr');
+    const picName = cNvPr?.getAttribute('name') || `Picture ${pIdx + 1}`;
+    const ph = findFirstByLocalName(pic, 'ph');
+    const placeholderType = ph?.getAttribute('type') || undefined;
+    const alphaMod = findFirstByLocalName(pic, 'alphaModFix');
+    const amt = Number(alphaMod?.getAttribute('amt') ?? 100000);
+    const hasAlphaTransparency = Boolean(alphaMod) && amt < 92000;
 
     const xfrm = findFirstByLocalName(pic, 'xfrm');
     const off = xfrm ? findFirstByLocalName(xfrm, 'off') : null;
@@ -212,32 +273,130 @@ async function extractImagesFromPart(params: {
     const cx = Number(ext?.getAttribute('cx') ?? slideW);
     const cy = Number(ext?.getAttribute('cy') ?? slideH);
 
+    const xPct = (x / slideW) * 100;
+    const yPct = (y / slideH) * 100;
+    const wPct = (cx / slideW) * 100;
+    const hPct = (cy / slideH) * 100;
+
+    const role = classifyPictureRole({
+      name: picName,
+      xPct,
+      yPct,
+      wPct,
+      hPct,
+      hasAlphaTransparency,
+      placeholderType,
+    });
+
     images.push({
       src,
-      xPct: (x / slideW) * 100,
-      yPct: (y / slideH) * 100,
-      wPct: (cx / slideW) * 100,
-      hPct: (cy / slideH) * 100,
+      xPct,
+      yPct,
+      wPct,
+      hPct,
+      role,
+      name: picName,
     });
+
+    if (elementsOut) {
+      elementsOut.push({
+        id: `pic-${sourceLabel ?? 's'}-${pIdx}`,
+        shapeIndex: pIdx,
+        kind: 'picture',
+        role,
+        name: picName,
+        placeholderType,
+        xPct: Math.max(0, Math.min(100, xPct)),
+        yPct: Math.max(0, Math.min(100, yPct)),
+        wPct: Math.max(1, Math.min(100, wPct)),
+        hPct: Math.max(1, Math.min(100, hPct)),
+        protected: role !== 'image',
+      });
+    }
   }
 
   return images;
 }
 
-function extractTextBoxesFromSlide(
+function classifyTextBoxRole(params: {
+  name: string;
+  placeholderType?: string;
+  sampleText: string;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  fontSizePt?: number;
+}): SlideElementRole {
+  const { name, placeholderType, sampleText, yPct, wPct, hPct, fontSizePt } =
+    params;
+  const lowerName = name.toLowerCase();
+  const ph = (placeholderType ?? '').toLowerCase();
+
+  if (ph === 'pic') return 'image';
+  if (ph === 'hdr') return 'header';
+  if (ph === 'ftr' || ph === 'sldnum' || ph === 'dt') return 'footer';
+  if (ph === 'title' || ph === 'ctrtitle' || ph === 'subtitle') return 'title';
+
+  if (lowerName.includes('header') || (yPct < 9 && hPct <= 14)) return 'header';
+  if (
+    lowerName.includes('footer') ||
+    lowerName.includes('slide number') ||
+    (yPct > 85 && hPct <= 14)
+  ) {
+    return 'footer';
+  }
+  if (lowerName.includes('watermark')) return 'watermark';
+  if (lowerName.includes('logo')) return 'logo';
+  if (lowerName.includes('image') || lowerName.includes('diagram') || lowerName.includes('figure')) {
+    return 'image';
+  }
+  if (lowerName.includes('option') || lowerName.includes('choice')) {
+    return 'options';
+  }
+  if (lowerName.includes('question') || lowerName.includes('stem')) {
+    return 'question';
+  }
+  if (lowerName.includes('title') && yPct < 25 && hPct <= 22) {
+    return 'title';
+  }
+
+  const looksOnlyOptions =
+    /^\s*(?:\(A\)|A[\.\)])/i.test(sampleText) &&
+    /(?:\(B\)|B[\.\)])/i.test(sampleText) &&
+    !/^(?:Q\.?\s*\d|\d+[\.\)])/i.test(sampleText);
+  if (looksOnlyOptions) return 'options';
+
+  if (
+    yPct < 18 &&
+    hPct <= 18 &&
+    wPct >= 35 &&
+    ((fontSizePt ?? 0) >= 24 || sampleText.length < 70) &&
+    !/(?:Q\.?\s*\d|\(A\))/i.test(sampleText)
+  ) {
+    return 'title';
+  }
+
+  return 'question';
+}
+
+function analyzeSlideShapes(
   slideDoc: Document,
   slideW: number,
   slideH: number,
-): TemplateTextBox[] {
-  const boxes: TemplateTextBox[] = [];
+): {
+  textBoxes: TemplateTextBox[];
+  shapeElements: TemplateSlideElement[];
+} {
+  const textBoxes: TemplateTextBox[] = [];
+  const shapeElements: TemplateSlideElement[] = [];
   const spList = findAllByLocalName(slideDoc, 'sp');
 
   spList.forEach((sp, shapeIndex) => {
-    const txBody = findFirstByLocalName(sp, 'txBody');
-    if (!txBody) return;
-
     const cNvPr = findFirstByLocalName(sp, 'cNvPr');
-    const name = cNvPr?.getAttribute('name') || `Text Box ${shapeIndex + 1}`;
+    const name = cNvPr?.getAttribute('name') || `Shape ${shapeIndex + 1}`;
+    const ph = findFirstByLocalName(sp, 'ph');
+    const placeholderType = ph?.getAttribute('type') || undefined;
+
     const spPr = findFirstByLocalName(sp, 'spPr');
     const xfrm = spPr ? findFirstByLocalName(spPr, 'xfrm') : null;
     const off = xfrm ? findFirstByLocalName(xfrm, 'off') : null;
@@ -248,15 +407,52 @@ function extractTextBoxesFromSlide(
     const cx = Number(ext?.getAttribute('cx') ?? Math.round(slideW * 0.84));
     const cy = Number(ext?.getAttribute('cy') ?? Math.round(slideH * 0.7));
 
-    const sampleText = findAllByLocalName(txBody, 'p')
-      .map((p) =>
-        findAllByLocalName(p, 't')
-          .map((t) => t.textContent ?? '')
-          .join(''),
-      )
-      .filter(Boolean)
-      .join(' ')
-      .trim();
+    const xPct = Math.max(0, Math.min(96, (x / slideW) * 100));
+    const yPct = Math.max(0, Math.min(94, (y / slideH) * 100));
+    const wPct = Math.max(4, Math.min(100, (cx / slideW) * 100));
+    const hPct = Math.max(3, Math.min(100, (cy / slideH) * 100));
+
+    const txBody = findFirstByLocalName(sp, 'txBody');
+    const sampleText = txBody
+      ? findAllByLocalName(txBody, 'p')
+          .map((p) =>
+            findAllByLocalName(p, 't')
+              .map((t) => t.textContent ?? '')
+              .join(''),
+          )
+          .filter(Boolean)
+          .join(' ')
+          .trim()
+      : '';
+
+    const cNvSpPr = findFirstByLocalName(sp, 'cNvSpPr');
+    const isTxBox = cNvSpPr?.getAttribute('txBox') === '1';
+
+    // Non-text pure decorative shapes (bars, cards, dividers)
+    if (!txBody || (!isTxBox && !placeholderType && !sampleText)) {
+      const role: SlideElementRole =
+        placeholderType === 'pic'
+          ? 'image'
+          : yPct < 10 && wPct > 55 && hPct <= 16
+            ? 'header'
+            : yPct > 84 && wPct > 55 && hPct <= 16
+              ? 'footer'
+              : 'decorative';
+      shapeElements.push({
+        id: `sp-${shapeIndex}`,
+        shapeIndex,
+        kind: 'shape',
+        role,
+        name,
+        placeholderType,
+        xPct,
+        yPct,
+        wPct,
+        hPct,
+        protected: role !== 'image',
+      });
+      return;
+    }
 
     const firstRPr =
       findFirstByLocalName(txBody, 'rPr') ??
@@ -270,61 +466,133 @@ function extractTextBoxesFromSlide(
       : null;
     const colorHex = extractColorHex(solidFill);
     const bold = firstRPr?.getAttribute('b') === '1';
+    const italic = firstRPr?.getAttribute('i') === '1';
 
     const firstPPr = findFirstByLocalName(txBody, 'pPr');
     const algn = firstPPr?.getAttribute('algn');
     const align: 'left' | 'center' | 'right' =
       algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : 'left';
 
-    boxes.push({
+    const role = classifyTextBoxRole({
+      name,
+      placeholderType,
+      sampleText,
+      yPct,
+      wPct,
+      hPct,
+      fontSizePt,
+    });
+
+    textBoxes.push({
       id: `tb-${shapeIndex}`,
       shapeIndex,
       name,
-      sampleText: sampleText.slice(0, 120),
-      xPct: Math.max(0, Math.min(95, (x / slideW) * 100)),
-      yPct: Math.max(0, Math.min(92, (y / slideH) * 100)),
-      wPct: Math.max(8, Math.min(100, (cx / slideW) * 100)),
-      hPct: Math.max(8, Math.min(100, (cy / slideH) * 100)),
+      sampleText: sampleText.slice(0, 140),
+      xPct,
+      yPct,
+      wPct,
+      hPct,
       fontSizePt,
       fontFamily,
       colorHex,
       bold,
+      italic,
       align,
+      role,
+      placeholderType,
+    });
+
+    shapeElements.push({
+      id: `tb-${shapeIndex}`,
+      shapeIndex,
+      kind: 'textbox',
+      role,
+      name,
+      placeholderType,
+      sampleText: sampleText.slice(0, 80),
+      xPct,
+      yPct,
+      wPct,
+      hPct,
+      protected: role === 'header' || role === 'footer' || role === 'logo' || role === 'watermark',
     });
   });
 
-  return boxes;
+  return { textBoxes, shapeElements };
 }
 
-function chooseDefaultTextBoxIndex(boxes: TemplateTextBox[]): number | undefined {
-  if (boxes.length === 0) return undefined;
-  // Prefer the largest non-banner box in the main slide body, or one containing question text
-  let best = boxes[0];
-  let bestScore = -1;
+function buildSuggestedMapping(
+  textBoxes: TemplateTextBox[],
+  elements: TemplateSlideElement[],
+): {
+  defaultTextBoxIndex?: number;
+  suggestedMapping: SlidePlaceholderMapping;
+  safeContentZone: CustomBoxRect;
+} {
+  const titleBox = textBoxes.find((b) => b.role === 'title');
+  const optionsBox = textBoxes.find((b) => b.role === 'options');
+  const imageEl = elements.find((e) => e.role === 'image');
 
-  for (const box of boxes) {
+  // Choose primary question box: prefer largest non-header/footer/title box or one with question hints
+  let bestQ: TemplateTextBox | undefined;
+  let bestScore = -10000;
+  for (const box of textBoxes) {
+    if (box.role === 'header' || box.role === 'footer') continue;
     const area = box.wPct * box.hPct;
-    const isLikelyHeaderOrFooter =
-      (box.yPct < 9 && box.hPct < 14) || (box.yPct > 86 && box.hPct < 14);
     const hasQuestionHints =
       /(?:^|\s)(?:Q\.?\s*\d|\d+\.|question|\(A\)|\(B\))/i.test(box.sampleText);
-
     let score = area;
+    if (box.role === 'question') score += 2000;
     if (hasQuestionHints) score += 4000;
-    if (isLikelyHeaderOrFooter) score -= 2500;
+    if (box.role === 'title') score -= 1800;
+    if (box.role === 'options') score -= 1200;
 
     if (score > bestScore) {
       bestScore = score;
-      best = box;
+      bestQ = box;
     }
   }
-  return best.shapeIndex;
+
+  // Compute safe content zone avoiding detected top headers and bottom footers
+  let safeTop = 9;
+  let safeBottom = 91;
+  for (const el of elements) {
+    if (el.role === 'header' && el.yPct + el.hPct < 35) {
+      safeTop = Math.max(safeTop, Math.ceil(el.yPct + el.hPct + 1.5));
+    }
+    if (el.role === 'footer' && el.yPct > 65) {
+      safeBottom = Math.min(safeBottom, Math.floor(el.yPct - 1.5));
+    }
+  }
+  const safeContentZone: CustomBoxRect = {
+    xPct: 3,
+    yPct: Math.min(26, safeTop),
+    wPct: 94,
+    hPct: Math.max(48, safeBottom - Math.min(26, safeTop)),
+  };
+
+  return {
+    defaultTextBoxIndex: bestQ?.shapeIndex,
+    suggestedMapping: {
+      titleBoxIndex:
+        titleBox && titleBox.shapeIndex !== bestQ?.shapeIndex
+          ? titleBox.shapeIndex
+          : undefined,
+      questionBoxIndex: bestQ?.shapeIndex,
+      optionsBoxIndex:
+        optionsBox && optionsBox.shapeIndex !== bestQ?.shapeIndex
+          ? optionsBox.shapeIndex
+          : undefined,
+      imageBoxIndex: imageEl?.shapeIndex,
+    },
+    safeContentZone,
+  };
 }
 
 /**
  * Inspects an uploaded .pptx file deeply: preserves raw binary buffer,
- * extracts slide order from presentation.xml, parses background colors,
- * embedded banner/watermark images, and exact text-box coordinates.
+ * extracts slide order, backgrounds, banners/logos/watermarks, and classifies
+ * every shape & placeholder into structured academic layout roles.
  */
 export async function inspectUploadedPptxTemplate(
   file: File,
@@ -389,8 +657,9 @@ export async function inspectUploadedPptxTemplate(
 
     let bgColorHex = extractBgHexFromDoc(slideDoc);
     const images: TemplateSlideImage[] = [];
+    const elements: TemplateSlideElement[] = [];
 
-    // Also pull images & background from the slide's SlideLayout & SlideMaster (many templates put banners/watermarks on Layout/Master!)
+    // Pull images & background from SlideMaster & SlideLayout
     for (const rel of slideRels.values()) {
       if (rel.type.endsWith('/slideLayout')) {
         const layoutPath = resolveZipPath('ppt/slides', rel.target);
@@ -406,7 +675,6 @@ export async function inspectUploadedPptxTemplate(
             `ppt/slideLayouts/_rels/${layoutFile}.rels`,
           );
 
-          // Check slideMaster first (bottom layer)
           for (const lRel of layoutRels.values()) {
             if (lRel.type.endsWith('/slideMaster')) {
               const masterPath = resolveZipPath('ppt/slideLayouts', lRel.target);
@@ -431,6 +699,8 @@ export async function inspectUploadedPptxTemplate(
                     slideW,
                     slideH,
                     mediaCache,
+                    elementsOut: elements,
+                    sourceLabel: 'Master',
                   })),
                 );
               }
@@ -447,13 +717,15 @@ export async function inspectUploadedPptxTemplate(
               slideW,
               slideH,
               mediaCache,
+              elementsOut: elements,
+              sourceLabel: 'Layout',
             })),
           );
         }
       }
     }
 
-    // Finally slide's own background & pictures (top visual layer)
+    // Slide's own images
     images.push(
       ...(await extractImagesFromPart({
         zip,
@@ -463,11 +735,20 @@ export async function inspectUploadedPptxTemplate(
         slideW,
         slideH,
         mediaCache,
+        elementsOut: elements,
+        sourceLabel: `Slide${i + 1}`,
       })),
     );
 
-    const textBoxes = extractTextBoxesFromSlide(slideDoc, slideW, slideH);
-    const defaultTextBoxIndex = chooseDefaultTextBoxIndex(textBoxes);
+    const { textBoxes, shapeElements } = analyzeSlideShapes(
+      slideDoc,
+      slideW,
+      slideH,
+    );
+    elements.push(...shapeElements);
+
+    const { defaultTextBoxIndex, suggestedMapping, safeContentZone } =
+      buildSuggestedMapping(textBoxes, elements);
 
     const previewSnippet =
       textBoxes.find((tb) => tb.shapeIndex === defaultTextBoxIndex)
@@ -487,7 +768,10 @@ export async function inspectUploadedPptxTemplate(
       bgColorHex: bgColorHex ?? '#000000',
       images,
       textBoxes,
+      elements,
       defaultTextBoxIndex,
+      suggestedMapping,
+      safeContentZone,
     });
   }
 
@@ -497,7 +781,7 @@ export async function inspectUploadedPptxTemplate(
       ? '16:9 Widescreen'
       : Math.abs(ratio - 4 / 3) < 0.1
         ? '4:3 Standard'
-        : `${(ratio).toFixed(2)}:1 Custom`;
+        : `${ratio.toFixed(2)}:1 Custom`;
 
   return {
     id: `tpl-${Date.now()}`,
@@ -520,80 +804,53 @@ export async function inspectUploadedPptxTemplate(
               bgColorHex: '#000000',
               images: [],
               textBoxes: [],
+              elements: [],
             },
           ],
   };
-}
-
-interface TextSegment {
-  text: string;
-  script: 'normal' | 'super' | 'sub';
-}
-
-function splitSuperSubSegments(input: string): TextSegment[] {
-  const segments: TextSegment[] = [];
-  let currentText = '';
-  let currentScript: 'normal' | 'super' | 'sub' = 'normal';
-
-  const flush = () => {
-    if (currentText.length > 0) {
-      segments.push({ text: currentText, script: currentScript });
-      currentText = '';
-    }
-  };
-
-  for (const ch of input) {
-    if (SUPERSCRIPT_MAP[ch]) {
-      if (currentScript !== 'super') {
-        flush();
-        currentScript = 'super';
-      }
-      currentText += SUPERSCRIPT_MAP[ch];
-    } else if (SUBSCRIPT_MAP[ch]) {
-      if (currentScript !== 'sub') {
-        flush();
-        currentScript = 'sub';
-      }
-      currentText += SUBSCRIPT_MAP[ch];
-    } else {
-      if (currentScript !== 'normal') {
-        flush();
-        currentScript = 'normal';
-      }
-      currentText += ch;
-    }
-  }
-  flush();
-  return segments;
-}
-
-export function formatQuestionPrefix(
-  number: number,
-  prefixTemplate?: string,
-): string {
-  const tpl = prefixTemplate && prefixTemplate.trim().length > 0 ? prefixTemplate : '{n}. ';
-  if (tpl.includes('{n}')) {
-    return tpl.replace(/\{n\}/g, String(number));
-  }
-  return `${tpl}${number}. `;
-}
-
-export function formatOptionTag(
-  idx: number,
-  style?: OptionLabelStyle,
-): string {
-  const upper = ['A', 'B', 'C', 'D'][idx] ?? 'A';
-  const lower = upper.toLowerCase();
-  if (style === 'paren-lower') return `(${lower})`;
-  if (style === 'dot-upper') return `${upper}.`;
-  if (style === 'dot-lower') return `${lower}.`;
-  return `(${upper})`;
 }
 
 function normalizeHex6(hex?: string): string | undefined {
   if (!hex) return undefined;
   const clean = hex.replace('#', '').trim().toUpperCase();
   return /^[0-9A-F]{6}$/.test(clean) ? clean : undefined;
+}
+
+function verticalAlignToAnchor(v?: VerticalAlignMode): 't' | 'ctr' | 'b' {
+  if (v === 'middle') return 'ctr';
+  if (v === 'bottom') return 'b';
+  return 't';
+}
+
+function applyBodyFormatting(params: {
+  doc: Document;
+  bodyPr: Element;
+  customStyle?: SlideCustomStyle;
+  autoFit: boolean;
+}) {
+  const { doc, bodyPr, customStyle, autoFit } = params;
+  bodyPr.setAttribute('wrap', 'square');
+  bodyPr.setAttribute('anchor', verticalAlignToAnchor(customStyle?.verticalAlign));
+
+  const ptToEmu = (pt: number) => String(Math.max(0, Math.round(pt * 12700)));
+  if (customStyle?.marginLeftPt !== undefined) {
+    bodyPr.setAttribute('lIns', ptToEmu(customStyle.marginLeftPt));
+  }
+  if (customStyle?.marginRightPt !== undefined) {
+    bodyPr.setAttribute('rIns', ptToEmu(customStyle.marginRightPt));
+  }
+  if (customStyle?.marginTopPt !== undefined) {
+    bodyPr.setAttribute('tIns', ptToEmu(customStyle.marginTopPt));
+  }
+  if (customStyle?.marginBottomPt !== undefined) {
+    bodyPr.setAttribute('bIns', ptToEmu(customStyle.marginBottomPt));
+  }
+
+  if (autoFit && !findFirstByLocalName(bodyPr, 'normAutofit')) {
+    findAllByLocalName(bodyPr, 'noAutofit').forEach((n) => n.remove());
+    findAllByLocalName(bodyPr, 'spAutoFit').forEach((n) => n.remove());
+    bodyPr.appendChild(doc.createElementNS(NS_A, 'a:normAutofit'));
+  }
 }
 
 function createParagraphEl(params: {
@@ -605,9 +862,11 @@ function createParagraphEl(params: {
   fallbackColorHex: string;
   overrideColorHex?: string;
   overrideFontFamily?: string;
-  overrideAlign?: 'left' | 'center' | 'right';
+  overrideAlign?: TextAlignMode;
   lineSpacingPct?: number;
+  paragraphSpacingPt?: number;
   bold?: boolean;
+  italic?: boolean;
 }): Element {
   const {
     doc,
@@ -620,7 +879,9 @@ function createParagraphEl(params: {
     overrideFontFamily,
     overrideAlign,
     lineSpacingPct,
+    paragraphSpacingPt,
     bold,
+    italic,
   } = params;
 
   const p = doc.createElementNS(NS_A, 'a:p');
@@ -637,9 +898,16 @@ function createParagraphEl(params: {
   }
 
   if (overrideAlign) {
+    // 'just' = standard PowerPoint justification (left-aligned last line, never forced 'dist')
     pPr.setAttribute(
       'algn',
-      overrideAlign === 'center' ? 'ctr' : overrideAlign === 'right' ? 'r' : 'l',
+      overrideAlign === 'center'
+        ? 'ctr'
+        : overrideAlign === 'right'
+          ? 'r'
+          : overrideAlign === 'justify'
+            ? 'just'
+            : 'l',
     );
   }
 
@@ -647,7 +915,7 @@ function createParagraphEl(params: {
     lineSpacingPct && lineSpacingPct >= 80 && lineSpacingPct <= 250
       ? Math.round(lineSpacingPct * 1000)
       : !templatePPr
-        ? 112000
+        ? 120000
         : undefined;
 
   if (targetLineSpacing) {
@@ -659,10 +927,20 @@ function createParagraphEl(params: {
     pPr.appendChild(lnSpc);
   }
 
+  if (paragraphSpacingPt !== undefined && paragraphSpacingPt >= 0) {
+    findAllByLocalName(pPr, 'spcAft').forEach((el) => el.remove());
+    const spcAft = doc.createElementNS(NS_A, 'a:spcAft');
+    const spcPts = doc.createElementNS(NS_A, 'a:spcPts');
+    spcPts.setAttribute('val', String(Math.round(paragraphSpacingPt * 100)));
+    spcAft.appendChild(spcPts);
+    pPr.appendChild(spcAft);
+  }
+
   p.appendChild(pPr);
 
   const normalizedOverrideHex = normalizeHex6(overrideColorHex);
-  const segments = splitSuperSubSegments(text);
+  const segments = splitScriptSegments(text);
+
   for (const seg of segments) {
     const r = doc.createElementNS(NS_A, 'a:r');
     let rPr: Element;
@@ -671,6 +949,9 @@ function createParagraphEl(params: {
       rPr.setAttribute('sz', String(fontSizeHundredths));
       if (bold !== undefined) {
         rPr.setAttribute('b', bold ? '1' : '0');
+      }
+      if (italic !== undefined) {
+        rPr.setAttribute('i', italic ? '1' : '0');
       }
       if (normalizedOverrideHex) {
         findAllByLocalName(rPr, 'solidFill').forEach((el) => el.remove());
@@ -692,6 +973,7 @@ function createParagraphEl(params: {
       rPr.setAttribute('sz', String(fontSizeHundredths));
       rPr.setAttribute('dirty', '0');
       if (bold) rPr.setAttribute('b', '1');
+      if (italic) rPr.setAttribute('i', '1');
 
       const solidFill = doc.createElementNS(NS_A, 'a:solidFill');
       const srgbClr = doc.createElementNS(NS_A, 'a:srgbClr');
@@ -708,9 +990,9 @@ function createParagraphEl(params: {
       rPr.appendChild(latin);
     }
 
-    if (seg.script === 'super') {
+    if (seg.mode === 'sup') {
       rPr.setAttribute('baseline', '30000');
-    } else if (seg.script === 'sub') {
+    } else if (seg.mode === 'sub') {
       rPr.setAttribute('baseline', '-25000');
     } else {
       rPr.removeAttribute('baseline');
@@ -730,19 +1012,31 @@ function createParagraphEl(params: {
 function buildInjectedTextBoxShape(params: {
   doc: Document;
   shapeId: number;
+  name?: string;
   xEmu: number;
   yEmu: number;
   cxEmu: number;
   cyEmu: number;
   autoFit: boolean;
+  customStyle?: SlideCustomStyle;
 }): { sp: Element; txBody: Element } {
-  const { doc, shapeId, xEmu, yEmu, cxEmu, cyEmu, autoFit } = params;
+  const {
+    doc,
+    shapeId,
+    name = 'Alexandria Question Box',
+    xEmu,
+    yEmu,
+    cxEmu,
+    cyEmu,
+    autoFit,
+    customStyle,
+  } = params;
   const sp = doc.createElementNS(NS_P, 'p:sp');
 
   const nvSpPr = doc.createElementNS(NS_P, 'p:nvSpPr');
   const cNvPr = doc.createElementNS(NS_P, 'p:cNvPr');
   cNvPr.setAttribute('id', String(shapeId));
-  cNvPr.setAttribute('name', 'Alexandria Question Box');
+  cNvPr.setAttribute('name', name);
   const cNvSpPr = doc.createElementNS(NS_P, 'p:cNvSpPr');
   cNvSpPr.setAttribute('txBox', '1');
   const nvPr = doc.createElementNS(NS_P, 'p:nvPr');
@@ -770,15 +1064,11 @@ function buildInjectedTextBoxShape(params: {
 
   const txBody = doc.createElementNS(NS_P, 'p:txBody');
   const bodyPr = doc.createElementNS(NS_A, 'a:bodyPr');
-  bodyPr.setAttribute('wrap', 'square');
-  bodyPr.setAttribute('anchor', 't');
-  bodyPr.setAttribute('lIns', '91440');
-  bodyPr.setAttribute('tIns', '45720');
-  bodyPr.setAttribute('rIns', '91440');
-  bodyPr.setAttribute('bIns', '45720');
-  if (autoFit) {
-    bodyPr.appendChild(doc.createElementNS(NS_A, 'a:normAutofit'));
-  }
+  bodyPr.setAttribute('lIns', String(Math.round((customStyle?.marginLeftPt ?? 8) * 12700)));
+  bodyPr.setAttribute('rIns', String(Math.round((customStyle?.marginRightPt ?? 8) * 12700)));
+  bodyPr.setAttribute('tIns', String(Math.round((customStyle?.marginTopPt ?? 6) * 12700)));
+  bodyPr.setAttribute('bIns', String(Math.round((customStyle?.marginBottomPt ?? 6) * 12700)));
+  applyBodyFormatting({ doc, bodyPr, customStyle, autoFit });
   const lstStyle = doc.createElementNS(NS_A, 'a:lstStyle');
   txBody.appendChild(bodyPr);
   txBody.appendChild(lstStyle);
@@ -789,53 +1079,52 @@ function buildInjectedTextBoxShape(params: {
   return { sp, txBody };
 }
 
-function getBoxPlacementEmu(
-  placement: TextBoxPlacementMode,
-  slideW: number,
-  slideH: number,
-): { x: number; y: number; cx: number; cy: number } {
-  if (placement === 'left-half') {
-    return {
-      x: slideW * 0.04,
-      y: slideH * 0.11,
-      cx: slideW * 0.45,
-      cy: slideH * 0.76,
-    };
+function getMaxShapeId(doc: Document): number {
+  let maxShapeId = 10;
+  for (const cNvPr of findAllByLocalName(doc, 'cNvPr')) {
+    const idNum = Number(cNvPr.getAttribute('id') ?? 0);
+    if (idNum > maxShapeId) maxShapeId = idNum;
   }
-  if (placement === 'full-width') {
-    return {
-      x: slideW * 0.06,
-      y: slideH * 0.12,
-      cx: slideW * 0.88,
-      cy: slideH * 0.74,
-    };
-  }
-  // right-half (Smartboard teaching layout matching user's screenshots!)
-  return {
-    x: slideW * 0.5,
-    y: slideH * 0.11,
-    cx: slideW * 0.47,
-    cy: slideH * 0.76,
-  };
+  return maxShapeId;
 }
 
-function computeAutoFitFontPt(
-  basePt: number,
-  lines: string[],
-  boxWPct: number,
-  boxHPct: number,
-  autoFit: boolean,
-): number {
-  if (!autoFit) return basePt;
-  const approxCharsPerLine = Math.max(20, Math.floor((boxWPct / 100) * 95 * (18 / basePt)));
-  let totalVisualLines = 0;
-  for (const line of lines) {
-    totalVisualLines += Math.max(1, Math.ceil(line.length / approxCharsPerLine));
-  }
-  const maxLinesAtBase = Math.max(6, Math.floor((boxHPct / 100) * 20 * (18 / basePt)));
-  if (totalVisualLines <= maxLinesAtBase) return basePt;
-  const scale = Math.sqrt(maxLinesAtBase / totalVisualLines);
-  return Math.max(11, Math.floor(basePt * scale));
+function appendSlideNumberBox(params: {
+  doc: Document;
+  slideW: number;
+  slideH: number;
+  displayText: string;
+  fallbackColorHex: string;
+  customStyle?: SlideCustomStyle;
+}) {
+  const { doc, slideW, slideH, displayText, fallbackColorHex, customStyle } =
+    params;
+  const spTree = findFirstByLocalName(doc, 'spTree');
+  if (!spTree) return;
+  const maxId = getMaxShapeId(doc);
+  const injected = buildInjectedTextBoxShape({
+    doc,
+    shapeId: maxId + 1,
+    name: 'Alexandria Slide Number',
+    xEmu: slideW * 0.8,
+    yEmu: slideH * 0.92,
+    cxEmu: slideW * 0.17,
+    cyEmu: slideH * 0.06,
+    autoFit: false,
+  });
+  const pEl = createParagraphEl({
+    doc,
+    text: displayText,
+    templatePPr: null,
+    templateRPr: null,
+    fontSizeHundredths: 1100,
+    fallbackColorHex,
+    overrideColorHex: customStyle?.textColorHex,
+    overrideFontFamily: customStyle?.fontFamily,
+    overrideAlign: 'right',
+    bold: true,
+  });
+  injected.txBody.appendChild(pEl);
+  spTree.appendChild(injected.sp);
 }
 
 function isLightHex(hex?: string): boolean {
@@ -847,37 +1136,146 @@ function isLightHex(hex?: string): boolean {
   return lum > 0.6;
 }
 
+function writeLinesIntoTextBody(params: {
+  doc: Document;
+  txBody: Element;
+  lines: SlideLineSpec[];
+  templatePPr: Element | null;
+  templateRPr: Element | null;
+  fittedQuestionPt: number;
+  fittedOptionPt: number;
+  fittedLineSpacingPct: number;
+  fittedParagraphSpacingPt: number;
+  fallbackTextColor: string;
+  customStyle?: SlideCustomStyle;
+}) {
+  const {
+    doc,
+    txBody,
+    lines,
+    templatePPr,
+    templateRPr,
+    fittedQuestionPt,
+    fittedOptionPt,
+    fittedLineSpacingPct,
+    fittedParagraphSpacingPt,
+    fallbackTextColor,
+    customStyle,
+  } = params;
+
+  lines.forEach((spec, idx) => {
+    const isOpt = spec.kind === 'option' || spec.kind === 'body';
+    const isMeta =
+      spec.kind === 'passage' ||
+      spec.kind === 'diagram' ||
+      spec.kind === 'table';
+    const pt =
+      spec.kind === 'heading'
+        ? Math.max(12, Math.round(fittedQuestionPt * 0.78))
+        : isOpt
+          ? fittedOptionPt
+          : isMeta
+            ? Math.max(12, Math.round(fittedOptionPt * 0.88))
+            : fittedQuestionPt;
+    const colorForLine =
+      spec.kind === 'option'
+        ? customStyle?.optionColorHex ?? customStyle?.textColorHex
+        : customStyle?.textColorHex;
+    const boldForLine =
+      spec.kind === 'heading' || spec.kind === 'title'
+        ? true
+        : spec.kind === 'stem'
+          ? customStyle?.boldStem
+          : spec.kind === 'option'
+            ? customStyle?.boldOptions
+            : undefined;
+    const italicForLine =
+      spec.kind === 'stem' || spec.kind === 'title'
+        ? customStyle?.italicStem
+        : spec.kind === 'option'
+          ? customStyle?.italicOptions
+          : spec.kind === 'passage' || spec.kind === 'diagram'
+            ? true
+            : undefined;
+
+    const lineGapPt =
+      idx < lines.length - 1
+        ? spec.kind === 'option' && customStyle?.optionSpacingPt !== undefined
+          ? customStyle.optionSpacingPt
+          : fittedParagraphSpacingPt
+        : 0;
+
+    // Never force-justify short options; keep justify cleanly on stem/passage paragraphs
+    const alignForLine: TextAlignMode | undefined =
+      customStyle?.align === 'justify' &&
+      spec.kind !== 'stem' &&
+      spec.kind !== 'passage' &&
+      spec.kind !== 'body'
+        ? 'left'
+        : customStyle?.align;
+
+    const pEl = createParagraphEl({
+      doc,
+      text: spec.text,
+      templatePPr,
+      templateRPr,
+      fontSizeHundredths: Math.round(pt * 100),
+      fallbackColorHex: fallbackTextColor,
+      overrideColorHex: colorForLine,
+      overrideFontFamily: customStyle?.fontFamily,
+      overrideAlign: alignForLine,
+      lineSpacingPct: fittedLineSpacingPct,
+      paragraphSpacingPt: lineGapPt,
+      bold: boldForLine,
+      italic: italicForLine,
+    });
+    txBody.appendChild(pEl);
+  });
+}
+
 /**
- * Generates a real .pptx file by cloning the selected slide directly inside the
- * uploaded .pptx template ZIP archive — preserving 100% of banners, backgrounds,
- * watermarks, media images, theme, fonts, colors, and exact text box geometry.
+ * Generates an editable .pptx file by cloning the selected slide directly inside the
+ * uploaded .pptx template ZIP archive — preserving 100% of theme, master layout,
+ * backgrounds, logos, watermarks, banners, and decorative shapes.
  */
 export async function generatePptxFromUploadedTemplate(params: {
   template: PptxTemplate;
   selectedSlideIndex: number;
   targetTextBoxIndex?: number;
+  placeholderMapping?: SlidePlaceholderMapping;
   placementMode: TextBoxPlacementMode;
   optionLayout: OptionLayoutMode;
   customStyle?: SlideCustomStyle;
+  slideOverrides?: Record<number, SlideOverridePatch>;
+  questionOverrides?: Record<number, SlideOverridePatch>;
   questions: ExtractedQuestion[];
+  subjectLabel?: string;
   fontSizePt: number;
+  optionFontSizePt?: number;
   autoFit: boolean;
   includePassages: boolean;
   includeAnswerKeySlide?: boolean;
+  bulkConfig?: BulkGenerationConfig;
   onProgress?: (current: number, total: number) => void;
 }): Promise<Blob> {
   const {
     template,
     selectedSlideIndex,
     targetTextBoxIndex,
+    placeholderMapping,
     placementMode,
     optionLayout,
     customStyle,
+    slideOverrides,
+    questionOverrides,
     questions,
+    subjectLabel = 'Question Set',
     fontSizePt,
+    optionFontSizePt,
     autoFit,
     includePassages,
     includeAnswerKeySlide,
+    bulkConfig,
     onProgress,
   } = params;
 
@@ -902,6 +1300,36 @@ export async function generatePptxFromUploadedTemplate(params: {
 
   const slideW = template.slideWidthEmu ?? 12192000;
   const slideH = template.slideHeightEmu ?? 6858000;
+  const slideWidthPt = slideW / 12700;
+  const slideHeightPt = slideH / 12700;
+
+  const effectiveBulk: BulkGenerationConfig = {
+    ...DEFAULT_BULK_CONFIG,
+    ...bulkConfig,
+    includeAnswerSlides:
+      bulkConfig?.includeAnswerSlides ?? Boolean(includeAnswerKeySlide),
+  };
+
+  const deckPlan = buildSlideDeckPlan({
+    questions,
+    subjectLabel,
+    bulkConfig: effectiveBulk,
+    questionPrefix: customStyle?.questionPrefix,
+  });
+
+  const effectiveQuestionPt =
+    customStyle?.questionFontSizePt ?? fontSizePt ?? DEFAULT_QUESTION_FONT_PT;
+  const effectiveOptionPt =
+    customStyle?.optionFontSizePt ??
+    optionFontSizePt ??
+    Math.max(12, effectiveQuestionPt - 4) ??
+    DEFAULT_OPTION_FONT_PT;
+  const baseLineSpacingPct = customStyle?.lineSpacingPct ?? 125;
+  const baseParagraphSpacingPt = customStyle?.paragraphSpacingPt ?? 6;
+  const marginLeftPt = customStyle?.marginLeftPt ?? 8;
+  const marginRightPt = customStyle?.marginRightPt ?? 8;
+  const marginTopPt = customStyle?.marginTopPt ?? 6;
+  const marginBottomPt = customStyle?.marginBottomPt ?? 6;
 
   // Clean slide rels (strip notesSlide / comments links to avoid broken part IDs)
   let cleanSlideRelsXml: string | null = null;
@@ -936,175 +1364,439 @@ export async function generatePptxFromUploadedTemplate(params: {
     ? '1B1C1D'
     : 'FFFFFF';
 
-  // Generate one cloned slide per question
-  for (let i = 0; i < questions.length; i++) {
-    const q = questions[i];
+  const mappedQuestionIdx =
+    placeholderMapping?.questionBoxIndex ?? targetTextBoxIndex;
+  const mappedTitleIdx = placeholderMapping?.titleBoxIndex;
+  const mappedOptionsIdx =
+    placeholderMapping?.optionsBoxIndex !== undefined &&
+    placeholderMapping.optionsBoxIndex !== mappedQuestionIdx
+      ? placeholderMapping.optionsBoxIndex
+      : undefined;
+
+  const totalGeneratedSlides = Math.max(1, deckPlan.length);
+
+  for (let i = 0; i < deckPlan.length; i++) {
+    const planItem = deckPlan[i];
     const slideNum = i + 1;
     const slideDoc = parser.parseFromString(sourceSlideXml, 'application/xml');
-
     const spList = findAllByLocalName(slideDoc, 'sp');
-    const hasCustomBox = Boolean(customStyle?.customBox);
-    const useExistingBox =
-      !hasCustomBox &&
-      placementMode === 'template' &&
-      targetTextBoxIndex !== undefined &&
-      spList[targetTextBoxIndex] !== undefined;
+    const spTree = findFirstByLocalName(slideDoc, 'spTree');
 
-    let txBody: Element;
-    let templatePPr: Element | null = null;
-    let templateRPr: Element | null = null;
-    let boxWPct = 47;
-    let boxHPct = 76;
+    if (planItem.kind === 'question') {
+      const resolved = resolveEffectiveSlideConfig({
+        slideIndex: planItem.slideIndex,
+        questions: planItem.questions,
+        basePlacementMode: placementMode,
+        baseOptionLayout: optionLayout,
+        baseCustomStyle: customStyle,
+        slideOverrides,
+        questionOverrides,
+      });
+      const slideStyle = resolved.customStyle;
+      const slidePlacement = resolved.placementMode;
+      const slideOptLayout = resolved.optionLayout;
+      const slideQPt =
+        slideStyle.questionFontSizePt ?? effectiveQuestionPt;
+      const slideOPt =
+        slideStyle.optionFontSizePt ?? effectiveOptionPt;
+      const slideLineSpc = slideStyle.lineSpacingPct ?? baseLineSpacingPct;
+      const slideParaSpc =
+        slideStyle.paragraphSpacingPt ?? baseParagraphSpacingPt;
+      const slideOptSpc = slideStyle.optionSpacingPt;
+      const slideML = slideStyle.marginLeftPt ?? marginLeftPt;
+      const slideMR = slideStyle.marginRightPt ?? marginRightPt;
+      const slideMT = slideStyle.marginTopPt ?? marginTopPt;
+      const slideMB = slideStyle.marginBottomPt ?? marginBottomPt;
 
-    if (useExistingBox) {
-      const targetSp = spList[targetTextBoxIndex!];
-      txBody = findFirstByLocalName(targetSp, 'txBody')!;
-      templatePPr = findFirstByLocalName(txBody, 'pPr');
-      templateRPr =
-        findFirstByLocalName(txBody, 'rPr') ??
-        findFirstByLocalName(txBody, 'defRPr');
+      const { combined, stemOnly, optionsOnly } = buildQuestionSlideLines({
+        questions: planItem.questions,
+        optionLayout: slideOptLayout,
+        includePassages,
+        customStyle: slideStyle,
+      });
 
-      const matchedMeta = slideMeta?.textBoxes?.find(
-        (b) => b.shapeIndex === targetTextBoxIndex,
-      );
-      if (matchedMeta) {
-        boxWPct = matchedMeta.wPct;
-        boxHPct = matchedMeta.hPct;
-      }
+      const hasCustomBox = Boolean(slideStyle.customBox);
+      const useExistingBox =
+        !hasCustomBox &&
+        slidePlacement === 'template' &&
+        mappedQuestionIdx !== undefined &&
+        spList[mappedQuestionIdx] !== undefined;
 
-      // Ensure normAutofit on bodyPr if requested
-      const bodyPr = findFirstByLocalName(txBody, 'bodyPr');
-      if (bodyPr && autoFit && !findFirstByLocalName(bodyPr, 'normAutofit')) {
-        findAllByLocalName(bodyPr, 'noAutofit').forEach((n) => n.remove());
-        findAllByLocalName(bodyPr, 'spAutoFit').forEach((n) => n.remove());
-        bodyPr.appendChild(slideDoc.createElementNS(NS_A, 'a:normAutofit'));
-      }
-
-      // Remove existing paragraphs from the target text box
-      findAllByLocalName(txBody, 'p').forEach((p) => p.remove());
-    } else {
-      // Remove the old sample question text box if we're repositioning it, so sample text doesn't remain behind
-      if (
-        targetTextBoxIndex !== undefined &&
-        spList[targetTextBoxIndex] !== undefined
-      ) {
-        const oldTx = findFirstByLocalName(spList[targetTextBoxIndex], 'txBody');
-        if (oldTx) {
-          templatePPr = findFirstByLocalName(oldTx, 'pPr');
-          templateRPr =
-            findFirstByLocalName(oldTx, 'rPr') ??
-            findFirstByLocalName(oldTx, 'defRPr');
-        }
-        spList[targetTextBoxIndex].remove();
-      }
-
-      const spTree = findFirstByLocalName(slideDoc, 'spTree');
-      if (!spTree) {
-        throw new Error('Template slide is missing <p:spTree>.');
-      }
-
-      // Find max cNvPr id to avoid collisions
-      let maxShapeId = 10;
-      for (const cNvPr of findAllByLocalName(slideDoc, 'cNvPr')) {
-        const idNum = Number(cNvPr.getAttribute('id') ?? 0);
-        if (idNum > maxShapeId) maxShapeId = idNum;
-      }
-
-      const effectivePlacement: TextBoxPlacementMode =
-        placementMode === 'template' ? 'right-half' : placementMode;
-      const box = customStyle?.customBox
-        ? {
-            x: (Math.max(0, Math.min(90, customStyle.customBox.xPct)) / 100) * slideW,
-            y: (Math.max(0, Math.min(90, customStyle.customBox.yPct)) / 100) * slideH,
-            cx: (Math.max(10, Math.min(100, customStyle.customBox.wPct)) / 100) * slideW,
-            cy: (Math.max(10, Math.min(100, customStyle.customBox.hPct)) / 100) * slideH,
+      if (useExistingBox) {
+        // 1) Optional mapped Title placeholder
+        if (
+          mappedTitleIdx !== undefined &&
+          mappedTitleIdx !== mappedQuestionIdx &&
+          spList[mappedTitleIdx]
+        ) {
+          const titleTx = findFirstByLocalName(spList[mappedTitleIdx], 'txBody');
+          if (titleTx) {
+            const tPPr = findFirstByLocalName(titleTx, 'pPr');
+            const tRPr =
+              findFirstByLocalName(titleTx, 'rPr') ??
+              findFirstByLocalName(titleTx, 'defRPr');
+            findAllByLocalName(titleTx, 'p').forEach((p) => p.remove());
+            titleTx.appendChild(
+              createParagraphEl({
+                doc: slideDoc,
+                text: planItem.subtitle || planItem.title,
+                templatePPr: tPPr,
+                templateRPr: tRPr,
+                fontSizeHundredths: Math.round(Math.max(18, slideQPt) * 100),
+                fallbackColorHex: fallbackTextColor,
+                overrideColorHex: slideStyle.textColorHex,
+                overrideFontFamily: slideStyle.fontFamily,
+                bold: true,
+              }),
+            );
           }
-        : getBoxPlacementEmu(effectivePlacement, slideW, slideH);
-      boxWPct = (box.cx / slideW) * 100;
-      boxHPct = (box.cy / slideH) * 100;
+        }
 
-      const injected = buildInjectedTextBoxShape({
-        doc: slideDoc,
-        shapeId: maxShapeId + 1,
-        xEmu: box.x,
-        yEmu: box.y,
-        cxEmu: box.cx,
-        cyEmu: box.cy,
-        autoFit,
-      });
-      spTree.appendChild(injected.sp);
-      txBody = injected.txBody;
-    }
+        // 2) Mapped Question placeholder
+        const targetSp = spList[mappedQuestionIdx!];
+        const txBody = findFirstByLocalName(targetSp, 'txBody')!;
+        const templatePPr = findFirstByLocalName(txBody, 'pPr');
+        const templateRPr =
+          findFirstByLocalName(txBody, 'rPr') ??
+          findFirstByLocalName(txBody, 'defRPr');
+        const bodyPr = findFirstByLocalName(txBody, 'bodyPr');
+        if (bodyPr) {
+          applyBodyFormatting({
+            doc: slideDoc,
+            bodyPr,
+            customStyle: slideStyle,
+            autoFit,
+          });
+        }
+        findAllByLocalName(txBody, 'p').forEach((p) => p.remove());
 
-    const lineSpecs: Array<{
-      text: string;
-      kind: 'passage' | 'stem' | 'option';
-    }> = [];
-    if (includePassages && q.passageText) {
-      lineSpecs.push({
-        text: `${q.passageTitle ?? 'Passage'}: ${q.passageText}`,
-        kind: 'passage',
-      });
-    }
-    lineSpecs.push({
-      text: `${formatQuestionPrefix(q.number, customStyle?.questionPrefix)}${q.stem}`,
-      kind: 'stem',
-    });
+        const matchedMeta = slideMeta?.textBoxes?.find(
+          (b) => b.shapeIndex === mappedQuestionIdx,
+        );
+        const qBoxRect: CustomBoxRect = matchedMeta
+          ? {
+              xPct: matchedMeta.xPct,
+              yPct: matchedMeta.yPct,
+              wPct: matchedMeta.wPct,
+              hPct: matchedMeta.hPct,
+            }
+          : { xPct: 8, yPct: 14, wPct: 84, hPct: 70 };
 
-    if (optionLayout === 'grid') {
-      lineSpecs.push({
-        text: `${formatOptionTag(0, customStyle?.optionStyle)} ${q.options[0] || ''}      ${formatOptionTag(1, customStyle?.optionStyle)} ${q.options[1] || ''}`,
-        kind: 'option',
-      });
-      lineSpecs.push({
-        text: `${formatOptionTag(2, customStyle?.optionStyle)} ${q.options[2] || ''}      ${formatOptionTag(3, customStyle?.optionStyle)} ${q.options[3] || ''}`,
-        kind: 'option',
-      });
-    } else {
-      q.options.forEach((opt, optIdx) => {
-        lineSpecs.push({
-          text: `${formatOptionTag(optIdx, customStyle?.optionStyle)} ${opt || ''}`,
-          kind: 'option',
+        const hasSeparateOptionsBox =
+          mappedOptionsIdx !== undefined && spList[mappedOptionsIdx] !== undefined;
+
+        const mainFit = computeIntelligentTextFit({
+          lines: hasSeparateOptionsBox ? stemOnly : combined,
+          baseQuestionPt: slideQPt,
+          baseOptionPt: slideOPt,
+          baseLineSpacingPct: slideLineSpc,
+          baseParagraphSpacingPt: slideParaSpc,
+          baseOptionSpacingPt: slideOptSpc,
+          marginLeftPt: slideML,
+          marginRightPt: slideMR,
+          marginTopPt: slideMT,
+          marginBottomPt: slideMB,
+          box: qBoxRect,
+          safeZone: slideMeta?.safeContentZone,
+          autoFit,
+          allowBoxExpansion: false,
+          boldStem: slideStyle.boldStem,
+          boldOptions: slideStyle.boldOptions,
+          slideWidthPt,
+          slideHeightPt,
         });
-      });
+
+        writeLinesIntoTextBody({
+          doc: slideDoc,
+          txBody,
+          lines: hasSeparateOptionsBox ? stemOnly : combined,
+          templatePPr,
+          templateRPr,
+          fittedQuestionPt: mainFit.fittedQuestionPt,
+          fittedOptionPt: mainFit.fittedOptionPt,
+          fittedLineSpacingPct: mainFit.fittedLineSpacingPct,
+          fittedParagraphSpacingPt: mainFit.fittedParagraphSpacingPt,
+          fallbackTextColor,
+          customStyle: slideStyle,
+        });
+
+        // 3) Optional separate mapped Options placeholder
+        if (hasSeparateOptionsBox) {
+          const optSp = spList[mappedOptionsIdx!];
+          const optTx = findFirstByLocalName(optSp, 'txBody');
+          if (optTx) {
+            const oPPr = findFirstByLocalName(optTx, 'pPr');
+            const oRPr =
+              findFirstByLocalName(optTx, 'rPr') ??
+              findFirstByLocalName(optTx, 'defRPr');
+            const optBodyPr = findFirstByLocalName(optTx, 'bodyPr');
+            if (optBodyPr) {
+              applyBodyFormatting({
+                doc: slideDoc,
+                bodyPr: optBodyPr,
+                customStyle: slideStyle,
+                autoFit,
+              });
+            }
+            findAllByLocalName(optTx, 'p').forEach((p) => p.remove());
+
+            const optMeta = slideMeta?.textBoxes?.find(
+              (b) => b.shapeIndex === mappedOptionsIdx,
+            );
+            const optFit = computeIntelligentTextFit({
+              lines: optionsOnly,
+              baseQuestionPt: slideQPt,
+              baseOptionPt: slideOPt,
+              baseLineSpacingPct: slideLineSpc,
+              baseParagraphSpacingPt: slideParaSpc,
+              baseOptionSpacingPt: slideOptSpc,
+              marginLeftPt: slideML,
+              marginRightPt: slideMR,
+              marginTopPt: slideMT,
+              marginBottomPt: slideMB,
+              box: optMeta
+                ? {
+                    xPct: optMeta.xPct,
+                    yPct: optMeta.yPct,
+                    wPct: optMeta.wPct,
+                    hPct: optMeta.hPct,
+                  }
+                : { xPct: 8, yPct: 48, wPct: 84, hPct: 38 },
+              safeZone: slideMeta?.safeContentZone,
+              autoFit,
+              allowBoxExpansion: false,
+              boldStem: slideStyle.boldStem,
+              boldOptions: slideStyle.boldOptions,
+              slideWidthPt,
+              slideHeightPt,
+            });
+
+            writeLinesIntoTextBody({
+              doc: slideDoc,
+              txBody: optTx,
+              lines: optionsOnly,
+              templatePPr: oPPr,
+              templateRPr: oRPr,
+              fittedQuestionPt: optFit.fittedQuestionPt,
+              fittedOptionPt: optFit.fittedOptionPt,
+              fittedLineSpacingPct: optFit.fittedLineSpacingPct,
+              fittedParagraphSpacingPt: optFit.fittedParagraphSpacingPt,
+              fallbackTextColor,
+              customStyle: slideStyle,
+            });
+          }
+        }
+      } else {
+        // Repositioned / Smartboard box mode — remove only the sample question/options placeholders (never protected elements!)
+        let templatePPr: Element | null = null;
+        let templateRPr: Element | null = null;
+        if (
+          mappedQuestionIdx !== undefined &&
+          spList[mappedQuestionIdx] !== undefined
+        ) {
+          const oldTx = findFirstByLocalName(spList[mappedQuestionIdx], 'txBody');
+          if (oldTx) {
+            templatePPr = findFirstByLocalName(oldTx, 'pPr');
+            templateRPr =
+              findFirstByLocalName(oldTx, 'rPr') ??
+              findFirstByLocalName(oldTx, 'defRPr');
+          }
+          spList[mappedQuestionIdx].remove();
+        }
+        if (
+          mappedOptionsIdx !== undefined &&
+          spList[mappedOptionsIdx] !== undefined
+        ) {
+          spList[mappedOptionsIdx].remove();
+        }
+
+        if (!spTree) {
+          throw new Error('Template slide is missing <p:spTree>.');
+        }
+
+        const effectivePlacement: TextBoxPlacementMode =
+          slidePlacement === 'template' ? 'right-half' : slidePlacement;
+        const baseBox: CustomBoxRect = slideStyle.customBox
+          ? {
+              xPct: Math.max(0, Math.min(90, slideStyle.customBox.xPct)),
+              yPct: Math.max(0, Math.min(90, slideStyle.customBox.yPct)),
+              wPct: Math.max(10, Math.min(100, slideStyle.customBox.wPct)),
+              hPct: Math.max(10, Math.min(100, slideStyle.customBox.hPct)),
+            }
+          : getPresetPlacementBox(effectivePlacement);
+
+        const fit = computeIntelligentTextFit({
+          lines: combined,
+          baseQuestionPt: slideQPt,
+          baseOptionPt: slideOPt,
+          baseLineSpacingPct: slideLineSpc,
+          baseParagraphSpacingPt: slideParaSpc,
+          baseOptionSpacingPt: slideOptSpc,
+          marginLeftPt: slideML,
+          marginRightPt: slideMR,
+          marginTopPt: slideMT,
+          marginBottomPt: slideMB,
+          box: baseBox,
+          safeZone: slideMeta?.safeContentZone,
+          autoFit,
+          allowBoxExpansion: !slideStyle.customBox,
+          boldStem: slideStyle.boldStem,
+          boldOptions: slideStyle.boldOptions,
+          slideWidthPt,
+          slideHeightPt,
+        });
+
+        const injected = buildInjectedTextBoxShape({
+          doc: slideDoc,
+          shapeId: getMaxShapeId(slideDoc) + 1,
+          xEmu: (fit.fittedBox.xPct / 100) * slideW,
+          yEmu: (fit.fittedBox.yPct / 100) * slideH,
+          cxEmu: (fit.fittedBox.wPct / 100) * slideW,
+          cyEmu: (fit.fittedBox.hPct / 100) * slideH,
+          autoFit,
+          customStyle: slideStyle,
+        });
+        spTree.appendChild(injected.sp);
+
+        writeLinesIntoTextBody({
+          doc: slideDoc,
+          txBody: injected.txBody,
+          lines: combined,
+          templatePPr,
+          templateRPr,
+          fittedQuestionPt: fit.fittedQuestionPt,
+          fittedOptionPt: fit.fittedOptionPt,
+          fittedLineSpacingPct: fit.fittedLineSpacingPct,
+          fittedParagraphSpacingPt: fit.fittedParagraphSpacingPt,
+          fallbackTextColor,
+          customStyle: slideStyle,
+        });
+      }
+    } else {
+      // Section, Answer Key, or Detailed Explanation slide on cloned master!
+      if (
+        mappedQuestionIdx !== undefined &&
+        spList[mappedQuestionIdx] !== undefined
+      ) {
+        spList[mappedQuestionIdx].remove();
+      }
+      if (
+        mappedOptionsIdx !== undefined &&
+        spList[mappedOptionsIdx] !== undefined
+      ) {
+        spList[mappedOptionsIdx].remove();
+      }
+
+      if (spTree) {
+        const isSection = planItem.kind === 'section';
+        const box = isSection
+          ? { xPct: 8, yPct: 30, wPct: 84, hPct: 40 }
+          : slideMeta?.safeContentZone ?? {
+              xPct: 6,
+              yPct: 12,
+              wPct: 88,
+              hPct: 76,
+            };
+
+        const injected = buildInjectedTextBoxShape({
+          doc: slideDoc,
+          shapeId: getMaxShapeId(slideDoc) + 1,
+          name: `Alexandria ${planItem.kind} Box`,
+          xEmu: (box.xPct / 100) * slideW,
+          yEmu: (box.yPct / 100) * slideH,
+          cxEmu: (box.wPct / 100) * slideW,
+          cyEmu: (box.hPct / 100) * slideH,
+          autoFit: true,
+          customStyle: {
+            ...customStyle,
+            verticalAlign: isSection ? 'middle' : 'top',
+          },
+        });
+        spTree.appendChild(injected.sp);
+
+        const titleP = createParagraphEl({
+          doc: slideDoc,
+          text: planItem.title,
+          templatePPr: null,
+          templateRPr: null,
+          fontSizeHundredths: Math.round((isSection ? 32 : 24) * 100),
+          fallbackColorHex: fallbackTextColor,
+          overrideColorHex: customStyle?.textColorHex,
+          overrideFontFamily: customStyle?.fontFamily,
+          overrideAlign: isSection ? 'center' : 'left',
+          paragraphSpacingPt: isSection ? 12 : 10,
+          bold: true,
+        });
+        injected.txBody.appendChild(titleP);
+
+        if (isSection && planItem.subtitle) {
+          injected.txBody.appendChild(
+            createParagraphEl({
+              doc: slideDoc,
+              text: planItem.subtitle,
+              templatePPr: null,
+              templateRPr: null,
+              fontSizeHundredths: 1800,
+              fallbackColorHex: fallbackTextColor,
+              overrideColorHex:
+                customStyle?.optionColorHex ?? customStyle?.textColorHex,
+              overrideFontFamily: customStyle?.fontFamily,
+              overrideAlign: 'center',
+            }),
+          );
+        } else {
+          const bodyLines = (planItem.lines ?? []).map((line) => ({
+            text: line,
+            kind: 'body' as const,
+          }));
+          const bodyFit = computeIntelligentTextFit({
+            lines: bodyLines,
+            baseQuestionPt: 18,
+            baseOptionPt: planItem.kind === 'answer' ? 16 : 15,
+            baseLineSpacingPct: 120,
+            baseParagraphSpacingPt: 6,
+            marginLeftPt,
+            marginRightPt,
+            marginTopPt,
+            marginBottomPt,
+            box: { ...box, hPct: Math.max(40, box.hPct - 10) },
+            safeZone: slideMeta?.safeContentZone,
+            autoFit: true,
+            allowBoxExpansion: false,
+            slideWidthPt,
+            slideHeightPt,
+          });
+
+          writeLinesIntoTextBody({
+            doc: slideDoc,
+            txBody: injected.txBody,
+            lines: bodyLines,
+            templatePPr: null,
+            templateRPr: null,
+            fittedQuestionPt: bodyFit.fittedQuestionPt,
+            fittedOptionPt: bodyFit.fittedOptionPt,
+            fittedLineSpacingPct: bodyFit.fittedLineSpacingPct,
+            fittedParagraphSpacingPt: bodyFit.fittedParagraphSpacingPt,
+            fallbackTextColor,
+            customStyle: {
+              ...customStyle,
+              align: 'left',
+            },
+          });
+        }
+      }
     }
 
-    const effectivePt = computeAutoFitFontPt(
-      fontSizePt,
-      lineSpecs.map((l) => l.text),
-      boxWPct,
-      boxHPct,
-      autoFit,
-    );
-    const fontSizeHundredths = Math.round(effectivePt * 100);
-
-    lineSpecs.forEach((spec) => {
-      const colorForLine =
-        spec.kind === 'option'
-          ? customStyle?.optionColorHex ?? customStyle?.textColorHex
-          : customStyle?.textColorHex;
-      const boldForLine =
-        spec.kind === 'stem'
-          ? customStyle?.boldStem
-          : spec.kind === 'option'
-            ? customStyle?.boldOptions
-            : undefined;
-
-      const pEl = createParagraphEl({
+    if (effectiveBulk.customSlideNumbering) {
+      appendSlideNumberBox({
         doc: slideDoc,
-        text: spec.text,
-        templatePPr,
-        templateRPr,
-        fontSizeHundredths,
+        slideW,
+        slideH,
+        displayText: planItem.displaySlideNumber,
         fallbackColorHex: fallbackTextColor,
-        overrideColorHex: colorForLine,
-        overrideFontFamily: customStyle?.fontFamily,
-        overrideAlign: customStyle?.align,
-        lineSpacingPct: customStyle?.lineSpacingPct,
-        bold: boldForLine,
+        customStyle,
       });
-      txBody.appendChild(pEl);
-    });
+    }
 
     zip.file(
       `ppt/slides/slide${slideNum}.xml`,
@@ -1113,84 +1805,7 @@ export async function generatePptxFromUploadedTemplate(params: {
     if (cleanSlideRelsXml) {
       zip.file(`ppt/slides/_rels/slide${slideNum}.xml.rels`, cleanSlideRelsXml);
     }
-    onProgress?.(slideNum, questions.length + (includeAnswerKeySlide ? 1 : 0));
-  }
-
-  const answerItems = questions.filter((q) => Boolean(q.explanation?.trim()));
-  const shouldAddAnswerSlide =
-    Boolean(includeAnswerKeySlide) && answerItems.length > 0;
-  const totalGeneratedSlides = questions.length + (shouldAddAnswerSlide ? 1 : 0);
-
-  if (shouldAddAnswerSlide) {
-    const answerSlideNum = totalGeneratedSlides;
-    const answerDoc = parser.parseFromString(sourceSlideXml, 'application/xml');
-    const spList = findAllByLocalName(answerDoc, 'sp');
-    if (
-      targetTextBoxIndex !== undefined &&
-      spList[targetTextBoxIndex] !== undefined
-    ) {
-      spList[targetTextBoxIndex].remove();
-    }
-    const spTree = findFirstByLocalName(answerDoc, 'spTree');
-    if (spTree) {
-      let maxShapeId = 10;
-      for (const cNvPr of findAllByLocalName(answerDoc, 'cNvPr')) {
-        const idNum = Number(cNvPr.getAttribute('id') ?? 0);
-        if (idNum > maxShapeId) maxShapeId = idNum;
-      }
-      const box = getBoxPlacementEmu('full-width', slideW, slideH);
-      const injected = buildInjectedTextBoxShape({
-        doc: answerDoc,
-        shapeId: maxShapeId + 1,
-        xEmu: box.x,
-        yEmu: box.y,
-        cxEmu: box.cx,
-        cyEmu: box.cy,
-        autoFit: true,
-      });
-      spTree.appendChild(injected.sp);
-
-      const headerP = createParagraphEl({
-        doc: answerDoc,
-        text: 'Answer Key & Explanations',
-        templatePPr: null,
-        templateRPr: null,
-        fontSizeHundredths: Math.round(Math.min(fontSizePt + 2, 22) * 100),
-        fallbackColorHex: fallbackTextColor,
-        overrideColorHex: customStyle?.textColorHex,
-        overrideFontFamily: customStyle?.fontFamily,
-        bold: true,
-      });
-      injected.txBody.appendChild(headerP);
-
-      const answerFontPt = Math.max(11, Math.min(15, fontSizePt - 3));
-      answerItems.slice(0, 12).forEach((q) => {
-        const pEl = createParagraphEl({
-          doc: answerDoc,
-          text: `${formatQuestionPrefix(q.number, customStyle?.questionPrefix)}${q.explanation ?? ''}`,
-          templatePPr: null,
-          templateRPr: null,
-          fontSizeHundredths: Math.round(answerFontPt * 100),
-          fallbackColorHex: fallbackTextColor,
-          overrideColorHex: customStyle?.optionColorHex ?? customStyle?.textColorHex,
-          overrideFontFamily: customStyle?.fontFamily,
-          lineSpacingPct: 115,
-        });
-        injected.txBody.appendChild(pEl);
-      });
-    }
-
-    zip.file(
-      `ppt/slides/slide${answerSlideNum}.xml`,
-      serializer.serializeToString(answerDoc),
-    );
-    if (cleanSlideRelsXml) {
-      zip.file(
-        `ppt/slides/_rels/slide${answerSlideNum}.xml.rels`,
-        cleanSlideRelsXml,
-      );
-    }
-    onProgress?.(answerSlideNum, totalGeneratedSlides);
+    onProgress?.(slideNum, totalGeneratedSlides);
   }
 
   // Update ppt/_rels/presentation.xml.rels

@@ -14,6 +14,7 @@ import {
   reparseQuestionPages,
   reparseQuestionText,
 } from '../utils/documentEngine';
+import { buildApiUrl, hasBackendApi } from '../utils/apiConfig';
 import { renderScriptedText } from '../utils/mathText';
 import {
   ALL_QUESTION_TYPES,
@@ -21,6 +22,9 @@ import {
   QUESTION_TYPE_LABELS,
 } from '../utils/questionParser';
 import { GoogleSignInButton } from './GoogleSignInButton';
+
+const ALLOWED_DOC_EXTENSIONS = new Set(['PDF', 'DOCX', 'TXT']);
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
 
 interface QuestionExtractorViewProps {
   queuedDocs: QueuedDocument[];
@@ -325,7 +329,34 @@ export function QuestionExtractorView({
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const fileList = Array.from(files);
+    const rawList = Array.from(files);
+    const fileList: File[] = [];
+    const rejected: string[] = [];
+
+    for (const file of rawList) {
+      const ext = file.name.split('.').pop()?.toUpperCase() ?? '';
+      if (!ALLOWED_DOC_EXTENSIONS.has(ext)) {
+        rejected.push(`${file.name} (unsupported type)`);
+        continue;
+      }
+      if (file.size === 0) {
+        rejected.push(`${file.name} (empty file)`);
+        continue;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        rejected.push(`${file.name} (exceeds 50 MB limit)`);
+        continue;
+      }
+      fileList.push(file);
+    }
+
+    if (rejected.length > 0) {
+      onToast(
+        `Skipped invalid file${rejected.length === 1 ? '' : 's'}: ${rejected.slice(0, 2).join(', ')}. Supported: PDF, DOCX, TXT (max 50 MB).`,
+      );
+    }
+    if (fileList.length === 0) return;
+
     setIsExtracting(true);
     setSelectedIds(new Set());
     setProgressInfo({
@@ -568,9 +599,15 @@ export function QuestionExtractorView({
       onToast('No rendered page image available for Vision OCR on this page.');
       return;
     }
+    if (!hasBackendApi()) {
+      onToast(
+        'Vision OCR requires the Alexandria backend server (configure VITE_API_BASE_URL for GitHub Pages or run the Node server).',
+      );
+      return;
+    }
     setIsRunningVisionOcr(true);
     try {
-      const resp = await fetch('/api/ocr-page', {
+      const resp = await fetch(buildApiUrl('/api/ocr-page'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2603,7 +2640,14 @@ export function QuestionExtractorView({
           <div className="grid grid-cols-2 sm:flex items-center gap-2.5 sm:gap-3 w-full sm:w-auto sm:ml-auto">
             <button
               type="button"
+              disabled={analyzedQuestions.length === 0 || isExtracting}
               onClick={() => {
+                if (analyzedQuestions.length === 0) {
+                  onToast(
+                    'No extracted questions to save yet. Upload a PDF/DOCX or paste text first.',
+                  );
+                  return;
+                }
                 const baseName = activeDoc?.name ?? 'Extracted_Set.pdf';
                 onSaveSet(
                   `${baseName.replace(/\.[^.]+$/, '')} (${analyzedQuestions.length} Qs)`,
@@ -2611,15 +2655,24 @@ export function QuestionExtractorView({
                   analyzedQuestions,
                 );
               }}
-              className="bg-surface-container-high text-primary font-label text-xs sm:text-sm font-semibold px-3 sm:px-5 min-h-[44px] rounded-lg hover:bg-primary-fixed/60 transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap truncate"
+              className="bg-surface-container-high text-primary font-label text-xs sm:text-sm font-semibold px-3 sm:px-5 min-h-[44px] rounded-lg hover:bg-primary-fixed/60 transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap truncate disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <span className="sm:hidden">Save Set</span>
               <span className="hidden sm:inline">Save Extracted Set</span>
             </button>
             <button
               type="button"
-              onClick={() => onSendToInserter(analyzedQuestions)}
-              className="bg-gradient-to-r from-primary to-primary-container text-on-primary font-label text-xs sm:text-sm font-semibold px-3 sm:px-5 min-h-[44px] rounded-lg flex items-center justify-center gap-1.5 sm:gap-2 hover:opacity-95 transition-opacity active:scale-[0.98] cursor-pointer whitespace-nowrap truncate"
+              disabled={analyzedQuestions.length === 0 || isExtracting}
+              onClick={() => {
+                if (analyzedQuestions.length === 0) {
+                  onToast(
+                    'No extracted questions to send yet. Upload a PDF/DOCX or paste text first.',
+                  );
+                  return;
+                }
+                onSendToInserter(analyzedQuestions);
+              }}
+              className="bg-gradient-to-r from-primary to-primary-container text-on-primary font-label text-xs sm:text-sm font-semibold px-3 sm:px-5 min-h-[44px] rounded-lg flex items-center justify-center gap-1.5 sm:gap-2 hover:opacity-95 transition-opacity active:scale-[0.98] cursor-pointer whitespace-nowrap truncate disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <span className="sm:hidden">To Inserter</span>
               <span className="hidden sm:inline">Send to PPT Inserter</span>

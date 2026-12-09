@@ -4,12 +4,15 @@ import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type {
+  BulkGenerationConfig,
   ExtractedQuestion,
   ExtractionOptions,
   ExtractionProgressInfo,
   OptionLayoutMode,
   PptxTemplate,
   SlideCustomStyle,
+  SlideOverridePatch,
+  SlidePlaceholderMapping,
   TextBoxPlacementMode,
 } from '../types';
 import {
@@ -23,11 +26,20 @@ import {
   parseQuestionsFromRawText,
 } from './questionParser';
 import {
-  formatOptionTag,
-  formatQuestionPrefix,
   generatePptxFromUploadedTemplate,
   inspectUploadedPptxTemplate,
 } from './pptxTemplateEngine';
+import {
+  buildQuestionSlideLines,
+  buildSlideDeckPlan,
+  computeIntelligentTextFit,
+  DEFAULT_BULK_CONFIG,
+  DEFAULT_OPTION_FONT_PT,
+  DEFAULT_QUESTION_FONT_PT,
+  getPresetPlacementBox,
+  type SlideLineSpec,
+} from './slideDeckEngine';
+import { resolveEffectiveSlideConfig } from './slideCommandEngine';
 
 // Re-export parser & QC utilities for consumers
 export {
@@ -786,15 +798,20 @@ export async function buildPptxBlob(params: {
   template?: PptxTemplate;
   slideLayoutIndex: number;
   targetTextBoxIndex?: number;
+  placeholderMapping?: SlidePlaceholderMapping;
   placementMode?: TextBoxPlacementMode;
   optionLayout?: OptionLayoutMode;
   customStyle?: SlideCustomStyle;
+  slideOverrides?: Record<number, SlideOverridePatch>;
+  questionOverrides?: Record<number, SlideOverridePatch>;
   subjectLabel: string;
   questions: ExtractedQuestion[];
   fontSizePt: number;
+  optionFontSizePt?: number;
   autoFit: boolean;
   includePassages: boolean;
   includeAnswerKeySlide?: boolean;
+  bulkConfig?: BulkGenerationConfig;
   darkTheme: boolean;
   onProgress?: (current: number, total: number) => void;
 }): Promise<Blob> {
@@ -804,356 +821,297 @@ export async function buildPptxBlob(params: {
       template: params.template,
       selectedSlideIndex: params.slideLayoutIndex,
       targetTextBoxIndex: params.targetTextBoxIndex,
+      placeholderMapping: params.placeholderMapping,
       placementMode: params.placementMode ?? 'template',
       optionLayout: params.optionLayout ?? 'stacked',
       customStyle: params.customStyle,
+      slideOverrides: params.slideOverrides,
+      questionOverrides: params.questionOverrides,
       questions: params.questions,
+      subjectLabel: params.subjectLabel,
       fontSizePt: params.fontSizePt,
+      optionFontSizePt: params.optionFontSizePt,
       autoFit: params.autoFit,
       includePassages: params.includePassages,
       includeAnswerKeySlide: params.includeAnswerKeySlide,
+      bulkConfig: params.bulkConfig,
       onProgress: params.onProgress,
     });
   }
 
-  // 2) Fallback generator (PptxGenJS) when no custom .pptx template is uploaded yet
+  // 2) Editable PptxGenJS generator when no custom .pptx template is uploaded yet
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_16x9';
   pptx.author = 'Alexandria Studio';
   pptx.title = params.deckName;
 
-  const cs = params.customStyle;
-  const isRightHalf = params.placementMode === 'right-half';
-  const isLeftHalf = params.placementMode === 'left-half';
-  const isStacked = (params.optionLayout ?? 'stacked') === 'stacked';
-  const bgHex =
-    isRightHalf || isLeftHalf ? '000000' : params.darkTheme ? '10131F' : 'FFFFFF';
-  const cardHex = params.darkTheme ? '181B27' : 'F5F3F4';
-  const defaultTextHex =
-    isRightHalf || isLeftHalf
-      ? 'FFFFFF'
-      : params.darkTheme
-        ? 'E0E1F3'
-        : '1B1C1D';
-  const textHex = (cs?.textColorHex ?? defaultTextHex)
-    .replace('#', '')
-    .toUpperCase();
-  const optTextHex = (cs?.optionColorHex ?? cs?.textColorHex ?? defaultTextHex)
-    .replace('#', '')
-    .toUpperCase();
-  const fontFace = cs?.fontFamily || 'Arial';
-  const mutedHex = params.darkTheme ? 'C6C5D5' : '434653';
-  const accentHex = params.darkTheme ? '818CF8' : '094CB2';
-  const badgeBg = params.darkTheme ? '262936' : 'D9E2FF';
-  const badgeText = params.darkTheme ? 'BDC2FF' : '001946';
+  const basePlacement: TextBoxPlacementMode = params.placementMode ?? 'right-half';
+  const baseOptLayout: OptionLayoutMode = params.optionLayout ?? 'stacked';
 
-  const effectiveSize = params.autoFit
-    ? Math.min(params.fontSizePt, 22)
-    : params.fontSizePt;
+  const effectiveBulk: BulkGenerationConfig = {
+    ...DEFAULT_BULK_CONFIG,
+    ...(params.bulkConfig ?? {}),
+    includeAnswerSlides:
+      params.bulkConfig?.includeAnswerSlides ??
+      Boolean(params.includeAnswerKeySlide),
+  };
 
-  const answerItems = params.questions.filter((q) => Boolean(q.explanation?.trim()));
-  const willAddAnswer = Boolean(params.includeAnswerKeySlide) && answerItems.length > 0;
-  const totalCount = params.questions.length + (willAddAnswer ? 1 : 0);
-
-  params.questions.forEach((q, idx) => {
-    const slide = pptx.addSlide();
-    slide.background = { color: bgHex };
-
-    if (isRightHalf || isLeftHalf || isStacked || cs?.customBox) {
-      const boxX = cs?.customBox
-        ? (cs.customBox.xPct / 100) * 10
-        : isRightHalf
-          ? 5.0
-          : isLeftHalf
-            ? 0.45
-            : 0.6;
-      const boxY = cs?.customBox ? (cs.customBox.yPct / 100) * 5.625 : 0.65;
-      const boxW = cs?.customBox
-        ? (cs.customBox.wPct / 100) * 10
-        : isRightHalf || isLeftHalf
-          ? 4.7
-          : 8.8;
-      const boxH = cs?.customBox ? (cs.customBox.hPct / 100) * 5.625 : 4.35;
-
-      const textItems: PptxGenJS.TextProps[] = [];
-      if (params.includePassages && q.passageText) {
-        textItems.push({
-          text: `${q.passageTitle ?? 'Passage'}: ${q.passageText}`,
-          options: {
-            fontSize: Math.max(11, effectiveSize - 3),
-            color: mutedHex,
-            fontFace,
-            breakLine: true,
-          },
-        });
-      }
-
-      const stemRuns = toPptxTextRuns(
-        `${formatQuestionPrefix(q.number, cs?.questionPrefix)}${q.stem}`,
-        {
-          fontSize: effectiveSize,
-          color: textHex,
-          fontFace,
-          bold: cs?.boldStem,
-        },
-      );
-      if (stemRuns.length > 0) {
-        stemRuns[stemRuns.length - 1].options = {
-          ...stemRuns[stemRuns.length - 1].options,
-          breakLine: true,
-        };
-      }
-      textItems.push(...stemRuns);
-
-      if (params.optionLayout === 'grid') {
-        const row1 = toPptxTextRuns(
-          `${formatOptionTag(0, cs?.optionStyle)} ${q.options[0] || ''}      ${formatOptionTag(1, cs?.optionStyle)} ${q.options[1] || ''}`,
-          {
-            fontSize: effectiveSize,
-            color: optTextHex,
-            fontFace,
-            bold: cs?.boldOptions,
-          },
-        );
-        if (row1.length > 0) {
-          row1[row1.length - 1].options = {
-            ...row1[row1.length - 1].options,
-            breakLine: true,
-          };
-        }
-        const row2 = toPptxTextRuns(
-          `${formatOptionTag(2, cs?.optionStyle)} ${q.options[2] || ''}      ${formatOptionTag(3, cs?.optionStyle)} ${q.options[3] || ''}`,
-          {
-            fontSize: effectiveSize,
-            color: optTextHex,
-            fontFace,
-            bold: cs?.boldOptions,
-          },
-        );
-        textItems.push(...row1, ...row2);
-      } else {
-        q.options.forEach((opt, optIdx) => {
-          const optRuns = toPptxTextRuns(
-            `${formatOptionTag(optIdx, cs?.optionStyle)} ${opt || ''}`,
-            {
-              fontSize: effectiveSize,
-              color: optTextHex,
-              fontFace,
-              bold: cs?.boldOptions,
-            },
-          );
-          if (optRuns.length > 0 && optIdx < 3) {
-            optRuns[optRuns.length - 1].options = {
-              ...optRuns[optRuns.length - 1].options,
-              breakLine: true,
-            };
-          }
-          textItems.push(...optRuns);
-        });
-      }
-
-      slide.addText(textItems, {
-        x: boxX,
-        y: boxY,
-        w: boxW,
-        h: boxH,
-        valign: 'top',
-        align: cs?.align ?? 'left',
-        lineSpacingMultiple: cs?.lineSpacingPct
-          ? cs.lineSpacingPct / 100
-          : 1.15,
-        margin: 4,
-      });
-      params.onProgress?.(idx + 1, totalCount);
-      return;
-    }
-
-    // Standard 2-column card layout
-    slide.addShape(pptx.ShapeType.rect, {
-      x: 0,
-      y: 0,
-      w: 10,
-      h: 0.08,
-      fill: { color: accentHex },
-    });
-
-    slide.addText(params.subjectLabel.toUpperCase(), {
-      x: 0.6,
-      y: 0.35,
-      w: 5.5,
-      h: 0.3,
-      fontSize: 10,
-      bold: true,
-      color: accentHex,
-      fontFace: 'Public Sans',
-    });
-
-    slide.addText(
-      `Question ${idx + 1} of ${params.questions.length} · Layout ${params.slideLayoutIndex}`,
-      {
-        x: 6.2,
-        y: 0.35,
-        w: 3.2,
-        h: 0.3,
-        fontSize: 10,
-        align: 'right',
-        color: mutedHex,
-        fontFace: 'Public Sans',
-      },
-    );
-
-    let stemY = 0.85;
-    if (params.includePassages && q.passageText) {
-      slide.addShape(pptx.ShapeType.roundRect, {
-        x: 0.6,
-        y: 0.78,
-        w: 8.8,
-        h: 0.75,
-        fill: { color: cardHex },
-        rectRadius: 0.08,
-      });
-      slide.addText(`${q.passageTitle ?? 'Shared Passage'}: ${q.passageText}`, {
-        x: 0.75,
-        y: 0.84,
-        w: 8.5,
-        h: 0.65,
-        fontSize: 10.5,
-        color: mutedHex,
-        fontFace: 'DM Sans',
-      });
-      stemY = 1.68;
-    }
-
-    slide.addText(
-      toPptxTextRuns(`${q.number}. ${q.stem}`, {
-        fontSize: effectiveSize,
-        bold: true,
-        color: textHex,
-        fontFace: 'Noto Serif',
-      }),
-      {
-        x: 0.6,
-        y: stemY,
-        w: 8.8,
-        h: 1.45,
-        valign: 'top',
-      },
-    );
-
-    const letters = ['A', 'B', 'C', 'D'];
-    const optStartY = stemY + 1.65;
-    q.options.forEach((opt, optIdx) => {
-      const col = optIdx % 2;
-      const row = Math.floor(optIdx / 2);
-      const x = 0.6 + col * 4.5;
-      const y = optStartY + row * 0.78;
-
-      slide.addShape(pptx.ShapeType.roundRect, {
-        x,
-        y,
-        w: 4.3,
-        h: 0.62,
-        fill: { color: cardHex },
-        rectRadius: 0.08,
-      });
-
-      slide.addShape(pptx.ShapeType.ellipse, {
-        x: x + 0.14,
-        y: y + 0.15,
-        w: 0.32,
-        h: 0.32,
-        fill: { color: badgeBg },
-      });
-
-      slide.addText(letters[optIdx], {
-        x: x + 0.14,
-        y: y + 0.15,
-        w: 0.32,
-        h: 0.32,
-        fontSize: 10,
-        bold: true,
-        align: 'center',
-        valign: 'middle',
-        color: badgeText,
-      });
-
-      slide.addText(
-        toPptxTextRuns(opt || '[Missing Option]', {
-          fontSize: 12.5,
-          color: textHex,
-          fontFace: 'DM Sans',
-        }),
-        {
-          x: x + 0.56,
-          y: y + 0.1,
-          w: 3.6,
-          h: 0.42,
-          valign: 'middle',
-        },
-      );
-    });
-
-    slide.addText(params.templateName, {
-      x: 0.6,
-      y: 5.15,
-      w: 4.5,
-      h: 0.25,
-      fontSize: 9,
-      color: mutedHex,
-    });
-    slide.addText('Alexandria Editorial Suite', {
-      x: 5.5,
-      y: 5.15,
-      w: 3.9,
-      h: 0.25,
-      fontSize: 9,
-      align: 'right',
-      color: mutedHex,
-    });
-    params.onProgress?.(idx + 1, totalCount);
+  const deckPlan = buildSlideDeckPlan({
+    questions: params.questions,
+    subjectLabel: params.subjectLabel,
+    bulkConfig: effectiveBulk,
+    questionPrefix: params.customStyle?.questionPrefix,
   });
 
-  if (willAddAnswer) {
-    const answerSlide = pptx.addSlide();
-    answerSlide.background = { color: bgHex };
-    const lines: PptxGenJS.TextProps[] = [
-      {
-        text: 'Answer Key & Explanations',
-        options: {
-          fontSize: Math.min(22, effectiveSize + 2),
-          bold: true,
-          color: textHex,
-          fontFace,
-          breakLine: true,
-        },
-      },
-    ];
-    answerItems.slice(0, 12).forEach((q, i) => {
-      const runs = toPptxTextRuns(
-        `${formatQuestionPrefix(q.number, cs?.questionPrefix)}${q.explanation ?? ''}`,
-        {
-          fontSize: Math.max(11, effectiveSize - 4),
-          color: optTextHex,
-          fontFace,
-        },
-      );
-      if (runs.length > 0 && i < answerItems.length - 1) {
+  const totalCount = Math.max(1, deckPlan.length);
+
+  const addSpecTextBox = (
+    slide: PptxGenJS.Slide,
+    lines: SlideLineSpec[],
+    targetBox: { xPct: number; yPct: number; wPct: number; hPct: number },
+    slideStyle: SlideCustomStyle,
+    defaultTextHex: string,
+    mutedHex: string,
+    allowExpand = true,
+  ) => {
+    const baseQuestionPt =
+      slideStyle.questionFontSizePt ?? params.fontSizePt ?? DEFAULT_QUESTION_FONT_PT;
+    const baseOptionPt =
+      slideStyle.optionFontSizePt ??
+      params.optionFontSizePt ??
+      Math.max(12, Math.min(baseQuestionPt, DEFAULT_OPTION_FONT_PT));
+    const baseLineSpacingPct = slideStyle.lineSpacingPct ?? 125;
+    const baseParagraphSpacingPt = slideStyle.paragraphSpacingPt ?? 6;
+    const marginLeftPt = slideStyle.marginLeftPt ?? 8;
+    const marginRightPt = slideStyle.marginRightPt ?? 8;
+    const marginTopPt = slideStyle.marginTopPt ?? 6;
+    const marginBottomPt = slideStyle.marginBottomPt ?? 6;
+    const valign = slideStyle.verticalAlign ?? 'top';
+    const fontFace = slideStyle.fontFamily || 'Arial';
+    const textHex = (slideStyle.textColorHex ?? defaultTextHex)
+      .replace('#', '')
+      .toUpperCase();
+    const optTextHex = (
+      slideStyle.optionColorHex ??
+      slideStyle.textColorHex ??
+      defaultTextHex
+    )
+      .replace('#', '')
+      .toUpperCase();
+
+    const fit = computeIntelligentTextFit({
+      lines,
+      baseQuestionPt,
+      baseOptionPt,
+      baseLineSpacingPct,
+      baseParagraphSpacingPt,
+      baseOptionSpacingPt: slideStyle.optionSpacingPt,
+      marginLeftPt,
+      marginRightPt,
+      marginTopPt,
+      marginBottomPt,
+      box: targetBox,
+      autoFit: params.autoFit,
+      allowBoxExpansion: allowExpand,
+      boldStem: slideStyle.boldStem,
+      boldOptions: slideStyle.boldOptions,
+    });
+
+    const textItems: PptxGenJS.TextProps[] = [];
+    lines.forEach((spec, idx) => {
+      const isOpt = spec.kind === 'option' || spec.kind === 'body';
+      const isMeta =
+        spec.kind === 'passage' ||
+        spec.kind === 'diagram' ||
+        spec.kind === 'table';
+      const pt =
+        spec.kind === 'title'
+          ? Math.min(36, fit.fittedQuestionPt + 4)
+          : spec.kind === 'heading'
+            ? Math.max(12, Math.round(fit.fittedQuestionPt * 0.78))
+            : isOpt
+              ? fit.fittedOptionPt
+              : isMeta
+                ? Math.max(12, Math.round(fit.fittedOptionPt * 0.88))
+                : fit.fittedQuestionPt;
+      const color =
+        spec.kind === 'option'
+          ? optTextHex
+          : spec.kind === 'passage' || spec.kind === 'diagram'
+            ? mutedHex
+            : textHex;
+      const bold =
+        spec.kind === 'title' || spec.kind === 'heading'
+          ? true
+          : spec.kind === 'stem'
+            ? slideStyle.boldStem
+            : spec.kind === 'option'
+              ? slideStyle.boldOptions
+              : undefined;
+      const italic =
+        spec.kind === 'stem'
+          ? slideStyle.italicStem
+          : spec.kind === 'option'
+            ? slideStyle.italicOptions
+            : spec.kind === 'passage' || spec.kind === 'diagram'
+              ? true
+              : undefined;
+
+      const paraAfter =
+        idx < lines.length - 1
+          ? spec.kind === 'option' && slideStyle.optionSpacingPt !== undefined
+            ? slideStyle.optionSpacingPt
+            : fit.fittedParagraphSpacingPt
+          : 0;
+
+      const lineAlign =
+        slideStyle.align === 'justify' &&
+        spec.kind !== 'stem' &&
+        spec.kind !== 'passage' &&
+        spec.kind !== 'body'
+          ? 'left'
+          : slideStyle.align ?? 'left';
+
+      const runs = toPptxTextRuns(spec.text, {
+        fontSize: pt,
+        color,
+        fontFace,
+        bold,
+        italic,
+        align: lineAlign,
+        paraSpaceAfter: paraAfter,
+      });
+      if (runs.length > 0 && idx < lines.length - 1) {
         runs[runs.length - 1].options = {
           ...runs[runs.length - 1].options,
           breakLine: true,
         };
       }
-      lines.push(...runs);
+      textItems.push(...runs);
     });
-    answerSlide.addText(lines, {
-      x: 0.6,
-      y: 0.6,
-      w: 8.8,
-      h: 4.5,
-      valign: 'top',
+
+    slide.addText(textItems, {
+      x: (fit.fittedBox.xPct / 100) * 10,
+      y: (fit.fittedBox.yPct / 100) * 5.625,
+      w: (fit.fittedBox.wPct / 100) * 10,
+      h: (fit.fittedBox.hPct / 100) * 5.625,
+      valign,
+      align: slideStyle.align ?? 'left',
+      lineSpacingMultiple: fit.fittedLineSpacingPct / 100,
+      margin: [marginTopPt, marginRightPt, marginBottomPt, marginLeftPt],
     });
-    params.onProgress?.(totalCount, totalCount);
-  }
+  };
+
+  deckPlan.forEach((planItem, idx) => {
+    const resolved = resolveEffectiveSlideConfig({
+      slideIndex: planItem.slideIndex,
+      questions: planItem.questions,
+      basePlacementMode: basePlacement,
+      baseOptionLayout: baseOptLayout,
+      baseCustomStyle: params.customStyle,
+      slideOverrides: params.slideOverrides,
+      questionOverrides: params.questionOverrides,
+    });
+    const slideStyle = resolved.customStyle;
+    const placement = resolved.placementMode;
+    const isRightHalf = placement === 'right-half';
+    const isLeftHalf = placement === 'left-half';
+    const bgHex =
+      isRightHalf || isLeftHalf ? '000000' : params.darkTheme ? '10131F' : 'FFFFFF';
+    const defaultTextHex =
+      isRightHalf || isLeftHalf
+        ? 'FFFFFF'
+        : params.darkTheme
+          ? 'E0E1F3'
+          : '1B1C1D';
+    const mutedHex =
+      params.darkTheme || isRightHalf || isLeftHalf ? 'C6C5D5' : '434653';
+    const accentHex =
+      params.darkTheme || isRightHalf || isLeftHalf ? '818CF8' : '094CB2';
+
+    const slide = pptx.addSlide();
+    slide.background = { color: bgHex };
+
+    // Top accent bar on non-blackboard slides
+    if (!isRightHalf && !isLeftHalf) {
+      slide.addShape(pptx.ShapeType.rect, {
+        x: 0,
+        y: 0,
+        w: 10,
+        h: 0.08,
+        fill: { color: accentHex },
+      });
+    }
+
+    if (planItem.kind === 'section') {
+      const sectionLines: SlideLineSpec[] = [
+        { text: planItem.title, kind: 'title' },
+        ...(planItem.subtitle
+          ? [{ text: planItem.subtitle, kind: 'body' as const }]
+          : []),
+      ];
+      addSpecTextBox(
+        slide,
+        sectionLines,
+        { xPct: 10, yPct: 30, wPct: 80, hPct: 40 },
+        slideStyle,
+        defaultTextHex,
+        mutedHex,
+        false,
+      );
+    } else if (planItem.kind === 'answer' || planItem.kind === 'explanation') {
+      const auxLines: SlideLineSpec[] = [
+        { text: planItem.title, kind: 'title' },
+        ...(planItem.lines ?? []).map((line) => ({
+          text: line,
+          kind: 'body' as const,
+        })),
+      ];
+      addSpecTextBox(
+        slide,
+        auxLines,
+        { xPct: 6, yPct: 10, wPct: 88, hPct: 80 },
+        slideStyle,
+        defaultTextHex,
+        mutedHex,
+        true,
+      );
+    } else {
+      const { combined } = buildQuestionSlideLines({
+        questions: planItem.questions,
+        optionLayout: resolved.optionLayout,
+        includePassages: params.includePassages,
+        customStyle: slideStyle,
+      });
+      const baseBox = slideStyle.customBox
+        ? { ...slideStyle.customBox }
+        : getPresetPlacementBox(placement);
+      addSpecTextBox(
+        slide,
+        combined,
+        baseBox,
+        slideStyle,
+        defaultTextHex,
+        mutedHex,
+        !slideStyle.customBox,
+      );
+    }
+
+    if (planItem.displaySlideNumber) {
+      slide.addText(planItem.displaySlideNumber, {
+        x: 8.1,
+        y: 5.18,
+        w: 1.6,
+        h: 0.3,
+        fontSize: 11,
+        align: 'right',
+        color: mutedHex,
+        fontFace: slideStyle.fontFamily || 'Arial',
+      });
+    }
+
+    params.onProgress?.(idx + 1, totalCount);
+  });
 
   return (await pptx.write({ outputType: 'blob' })) as Blob;
 }
@@ -1164,15 +1122,20 @@ export async function exportToPptx(params: {
   template?: PptxTemplate;
   slideLayoutIndex: number;
   targetTextBoxIndex?: number;
+  placeholderMapping?: SlidePlaceholderMapping;
   placementMode?: TextBoxPlacementMode;
   optionLayout?: OptionLayoutMode;
   customStyle?: SlideCustomStyle;
+  slideOverrides?: Record<number, SlideOverridePatch>;
+  questionOverrides?: Record<number, SlideOverridePatch>;
   subjectLabel: string;
   questions: ExtractedQuestion[];
   fontSizePt: number;
+  optionFontSizePt?: number;
   autoFit: boolean;
   includePassages: boolean;
   includeAnswerKeySlide?: boolean;
+  bulkConfig?: BulkGenerationConfig;
   darkTheme: boolean;
   onProgress?: (current: number, total: number) => void;
 }): Promise<Blob> {

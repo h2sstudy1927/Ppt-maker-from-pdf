@@ -31,14 +31,29 @@ import {
   uploadBlobToDrive,
 } from './services/googleDrive';
 import type {
+  CompilationExportFormat,
+  CompilationSnapshot,
   ExtractedQuestion,
   HistoryEntry,
+  HistoryFileType,
   PptxTemplate,
+  ProjectVersion,
   QuestionSet,
   QueuedDocument,
   StudioView,
   ThemeMode,
 } from './types';
+import {
+  buildCompiledDocxBlob,
+  buildCompiledPdfBlob,
+  buildCompiledSections,
+  buildCompiledTxtBlob,
+  buildCompiledXlsxBlob,
+  inferSetSubject,
+  inferSetTopic,
+  inferSetYear,
+  triggerBlobDownload,
+} from './utils/compilationEngine';
 import {
   analyzeQuestionQuality,
   exportToDocx,
@@ -47,12 +62,19 @@ import {
   parseUploadedPptxTemplate,
   parseUploadedQuestionFile,
 } from './utils/documentEngine';
+import {
+  buildStudioBackupBlob,
+  cloneArtifactBlob,
+  deleteArtifactBlobs,
+  formatExactBytes,
+  getArtifactBlob,
+  parseStudioBackupFile,
+  saveArtifactBlob,
+  saveCompilationDraft,
+  STUDIO_STORAGE_KEYS,
+} from './utils/storageEngine';
 
-const STORAGE_KEYS = {
-  sets: 'alexandria_question_sets_v1',
-  history: 'alexandria_history_v1',
-  theme: 'alexandria_theme_v1',
-};
+const STORAGE_KEYS = STUDIO_STORAGE_KEYS;
 
 function loadStored<T>(key: string, fallback: T): T {
   try {
@@ -86,17 +108,47 @@ interface PendingConfirmState {
   onConfirm: () => Promise<void>;
 }
 
+const VALID_VIEWS: ReadonlySet<StudioView> = new Set([
+  'landing',
+  'extractor',
+  'inserter',
+  'compilation',
+  'history',
+]);
+
+function readViewFromHash(): StudioView {
+  if (typeof window === 'undefined') return 'landing';
+  const raw = window.location.hash.replace(/^#\/?/, '').trim() as StudioView;
+  return VALID_VIEWS.has(raw) ? raw : 'landing';
+}
+
 export default function App() {
-  const [activeView, setActiveView] = useState<StudioView>('landing');
+  const [activeView, setActiveView] = useState<StudioView>(() =>
+    readViewFromHash(),
+  );
   const [theme, setTheme] = useState<ThemeMode>(() =>
     loadStored<ThemeMode>(STORAGE_KEYS.theme, 'dark'),
   );
-  const [queuedDocs, setQueuedDocs] = useState<QueuedDocument[]>(
-    INITIAL_QUEUED_DOCS,
-  );
-  const [activeDocId, setActiveDocId] = useState<string>(
-    INITIAL_QUEUED_DOCS[0].id,
-  );
+  const [queuedDocs, setQueuedDocs] = useState<QueuedDocument[]>(() => {
+    const stored = loadStored<QueuedDocument[]>(STORAGE_KEYS.queuedDocsMeta, []);
+    if (!Array.isArray(stored) || stored.length === 0) {
+      return INITIAL_QUEUED_DOCS;
+    }
+    const existingIds = new Set(stored.map((d) => d.id));
+    const missingSeeds = INITIAL_QUEUED_DOCS.filter(
+      (d) => !existingIds.has(d.id),
+    );
+    return [...stored, ...missingSeeds];
+  });
+  const [activeDocId, setActiveDocId] = useState<string>(() => {
+    const saved = loadStored<string>(
+      STORAGE_KEYS.activeDocId,
+      INITIAL_QUEUED_DOCS[0].id,
+    );
+    return typeof saved === 'string' && saved.trim()
+      ? saved
+      : INITIAL_QUEUED_DOCS[0].id;
+  });
   const [questionSets, setQuestionSets] = useState<QuestionSet[]>(() => {
     const stored = loadStored<QuestionSet[]>(
       STORAGE_KEYS.sets,
@@ -110,15 +162,86 @@ export default function App() {
   });
   const [extractorQuestions, setExtractorQuestions] = useState<
     ExtractedQuestion[]
-  >(() => analyzeQuestionQuality(INITIAL_QUESTION_SETS[0].questions));
-  const [inserterSetId, setInserterSetId] = useState<string>(
-    INITIAL_QUESTION_SETS[1].id,
-  );
+  >(() => {
+    const savedDraft = loadStored<ExtractedQuestion[] | null>(
+      STORAGE_KEYS.extractorDraft,
+      null,
+    );
+    if (Array.isArray(savedDraft) && savedDraft.length > 0) {
+      return analyzeQuestionQuality(savedDraft);
+    }
+    return analyzeQuestionQuality(INITIAL_QUESTION_SETS[0].questions);
+  });
+  const [inserterSetId, setInserterSetId] = useState<string>(() => {
+    const saved = loadStored<string>(
+      STORAGE_KEYS.inserterSetId,
+      INITIAL_QUESTION_SETS[1].id,
+    );
+    return typeof saved === 'string' && saved.trim()
+      ? saved
+      : INITIAL_QUESTION_SETS[1].id;
+  });
   const [template, setTemplate] = useState<PptxTemplate>(INITIAL_PPTX_TEMPLATE);
-  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>(() =>
-    loadStored<HistoryEntry[]>(STORAGE_KEYS.history, INITIAL_HISTORY),
-  );
+  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>(() => {
+    const stored = loadStored<HistoryEntry[]>(
+      STORAGE_KEYS.history,
+      INITIAL_HISTORY,
+    );
+    // Upgrade legacy entries that lacked real byte counts or version metadata
+    return stored.map((entry) => {
+      const hasFabricatedLegacySize =
+        entry.sizeBytes === undefined && entry.sizeMB >= 50;
+      const seedMatch = INITIAL_HISTORY.find((s) => s.id === entry.id);
+      if (hasFabricatedLegacySize && seedMatch) {
+        return seedMatch;
+      }
+      const computedBytes =
+        entry.sizeBytes !== undefined
+          ? entry.sizeBytes
+          : new TextEncoder().encode(JSON.stringify(entry)).length;
+      const inferredFileType: HistoryFileType =
+        entry.fileType ??
+        (entry.type === 'PPTX'
+          ? 'PPTX'
+          : entry.type === 'Compilation'
+            ? 'DOCX'
+            : entry.name.toLowerCase().endsWith('.docx')
+              ? 'DOCX'
+              : 'PDF');
+      return {
+        ...entry,
+        fileType: inferredFileType,
+        sizeBytes: computedBytes,
+        sizeMB: Number((computedBytes / (1024 * 1024)).toFixed(4)),
+        sourceFileName: entry.sourceFileName ?? entry.name,
+        versions:
+          entry.versions && entry.versions.length > 0
+            ? entry.versions
+            : [
+                {
+                  id: `${entry.id}-v1`,
+                  versionNumber: 1,
+                  name: entry.name,
+                  timestamp: entry.timestamp,
+                  createdAtIso: entry.createdAtIso ?? new Date().toISOString(),
+                  note: 'Initial archived version',
+                  sizeBytes: computedBytes,
+                  questionCount: entry.questionCount,
+                  slideCount: entry.slideCount,
+                  fileType: inferredFileType,
+                  artifactId: entry.artifactId,
+                  compilationSnapshot: entry.compilationSnapshot,
+                },
+              ],
+        currentVersion: entry.currentVersion ?? (entry.versions?.length || 1),
+      };
+    });
+  });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [storageRefreshTick, setStorageRefreshTick] = useState(0);
+  const [reopenedCompilationSnapshot, setReopenedCompilationSnapshot] =
+    useState<CompilationSnapshot | null>(null);
+  const [reopenedCompilationTick, setReopenedCompilationTick] = useState(0);
 
   // Google Drive Auth state (access token is kept strictly in-memory)
   const [driveUser, setDriveUser] = useState<User | null>(null);
@@ -132,7 +255,7 @@ export default function App() {
     mode: 'extractor' | 'template';
   }>({ open: false, mode: 'extractor' });
 
-  // Mandatory confirmation dialog for Drive mutations / deletions
+  // Mandatory confirmation dialog for Drive mutations / permanent deletions / backup restore
   const [pendingConfirm, setPendingConfirm] =
     useState<PendingConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -185,6 +308,82 @@ export default function App() {
       // Ignore storage quota warnings
     }
   }, [theme]);
+
+  // Sync URL hash for GitHub Pages subpath safety & browser back/forward support
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHashChange = () => {
+      setActiveView(readViewFromHash());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const desiredHash = activeView === 'landing' ? '' : `#${activeView}`;
+    if (window.location.hash !== desiredHash) {
+      if (desiredHash) {
+        window.history.replaceState(null, '', desiredHash);
+      } else if (window.location.hash) {
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${window.location.search}`,
+        );
+      }
+    }
+  }, [activeView]);
+
+  // Persist active extractor draft, selected inserter set, and lightweight queued document metadata
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.extractorDraft,
+        JSON.stringify(extractorQuestions),
+      );
+    } catch {
+      // Ignore storage quota warnings
+    }
+  }, [extractorQuestions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.inserterSetId,
+        JSON.stringify(inserterSetId),
+      );
+    } catch {
+      // Ignore storage quota warnings
+    }
+  }, [inserterSetId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.activeDocId,
+        JSON.stringify(activeDocId),
+      );
+    } catch {
+      // Ignore storage quota warnings
+    }
+  }, [activeDocId]);
+
+  useEffect(() => {
+    try {
+      // Exclude heavy base64 pageImages so localStorage stays compact and fast
+      const compactDocs = queuedDocs.slice(0, 20).map((doc) => ({
+        ...doc,
+        pageImages: undefined,
+      }));
+      localStorage.setItem(
+        STORAGE_KEYS.queuedDocsMeta,
+        JSON.stringify(compactDocs),
+      );
+    } catch {
+      // Ignore storage quota warnings
+    }
+  }, [queuedDocs]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -247,17 +446,33 @@ export default function App() {
     docName: string,
     questions: ExtractedQuestion[],
   ) => {
+    const nowIso = new Date().toISOString();
+    const nowLabel = formatNowTimestamp();
     const newSetId = `set-${Date.now()}`;
-    const newSet: QuestionSet = {
+    const detectedFileType: 'PDF' | 'DOCX' | 'TXT' = docName
+      .toLowerCase()
+      .endsWith('.docx')
+      ? 'DOCX'
+      : docName.toLowerCase().endsWith('.txt')
+        ? 'TXT'
+        : 'PDF';
+    const draftSet: QuestionSet = {
       id: newSetId,
       name: setName,
       subject: `${docName.replace(/\.[^.]+$/, '')} · Extracted Set`,
       sourceFileName: docName,
-      fileType: docName.toLowerCase().endsWith('.docx') ? 'DOCX' : 'PDF',
+      fileType: detectedFileType,
       pageCount: queuedDocs.find((d) => d.id === activeDocId)?.pageCount ?? 1,
       totalCount: questions.length,
       questions,
-      createdAt: formatNowTimestamp(),
+      createdAt: nowLabel,
+      createdAtIso: nowIso,
+    };
+    const newSet: QuestionSet = {
+      ...draftSet,
+      subject: inferSetSubject(draftSet),
+      topic: inferSetTopic(draftSet),
+      year: inferSetYear(draftSet),
     };
     setQuestionSets((prev) => [newSet, ...prev]);
 
@@ -267,21 +482,46 @@ export default function App() {
         !q.options[q.missingOptionIndex],
     ).length;
 
-    const estimatedBytes = new Blob([JSON.stringify(questions)]).size;
+    const exactBytes = new TextEncoder().encode(
+      JSON.stringify(questions),
+    ).length;
+    const histId = `hist-${Date.now()}`;
     const newHistory: HistoryEntry = {
-      id: `hist-${Date.now()}`,
+      id: histId,
       name: docName,
+      sourceFileName: docName,
+      sourceFileNames: [docName],
       type: 'Extraction',
+      fileType: detectedFileType,
       countLabel: `${questions.length} Qs`,
+      questionCount: questions.length,
       subMeta: missingCount > 0 ? `${missingCount} OCR warning` : 'Clean OCR',
       hasWarning: missingCount > 0,
-      timestamp: formatNowTimestamp(),
+      timestamp: nowLabel,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
       status: missingCount > 0 ? 'Needs Review' : 'Completed',
-      sizeMB: Number((estimatedBytes / (1024 * 1024)).toFixed(3)),
-      sizeBytes: estimatedBytes,
+      sizeMB: Number((exactBytes / (1024 * 1024)).toFixed(4)),
+      sizeBytes: exactBytes,
       linkedSetId: newSetId,
+      currentVersion: 1,
+      versions: [
+        {
+          id: `${histId}-v1`,
+          versionNumber: 1,
+          name: docName,
+          timestamp: nowLabel,
+          createdAtIso: nowIso,
+          note: `Extracted ${questions.length} question${questions.length === 1 ? '' : 's'} from ${docName}`,
+          sizeBytes: exactBytes,
+          questionCount: questions.length,
+          fileType: detectedFileType,
+          questionsSnapshot: questions,
+        },
+      ],
     };
     setHistoryEntries((prev) => [newHistory, ...prev]);
+    setStorageRefreshTick((n) => n + 1);
     showToast(`Saved "${setName}" to Archive & Question Sets`);
     return newSetId;
   };
@@ -562,68 +802,558 @@ export default function App() {
     }
   };
 
+  const handleSaveCompilationProjectSnapshot = (params: {
+    projectId?: string;
+    name: string;
+    fileType: CompilationExportFormat;
+    totalQs: number;
+    sourceCount: number;
+    sourceFileNames: string[];
+    sizeBytes: number;
+    blob?: Blob;
+    snapshot: CompilationSnapshot;
+    note: string;
+  }): string => {
+    const nowIso = new Date().toISOString();
+    const nowLabel = formatNowTimestamp();
+    const existing = params.projectId
+      ? historyEntries.find((e) => e.id === params.projectId)
+      : undefined;
+    const entryId = existing?.id ?? `hist-comp-${Date.now()}`;
+    const nextVersionNum = existing
+      ? Math.max(
+          existing.currentVersion ?? 1,
+          ...(existing.versions ?? []).map((v) => v.versionNumber),
+        ) + 1
+      : 1;
+    const artifactId = params.blob
+      ? `art-${entryId}-v${nextVersionNum}-${Date.now()}`
+      : undefined;
+
+    if (params.blob && artifactId) {
+      void saveArtifactBlob({
+        id: artifactId,
+        fileName: params.name,
+        blob: params.blob,
+      }).then(() => setStorageRefreshTick((n) => n + 1));
+    }
+
+    const enrichedSnapshot: CompilationSnapshot = {
+      ...params.snapshot,
+      projectId: entryId,
+      savedAtIso: nowIso,
+    };
+
+    const newVersion: ProjectVersion = {
+      id: `${entryId}-v${nextVersionNum}-${Date.now()}`,
+      versionNumber: nextVersionNum,
+      name: params.name,
+      timestamp: nowLabel,
+      createdAtIso: nowIso,
+      note: params.note,
+      sizeBytes: params.sizeBytes,
+      questionCount: params.totalQs,
+      fileType: params.fileType,
+      artifactId,
+      compilationSnapshot: enrichedSnapshot,
+    };
+
+    if (existing) {
+      setHistoryEntries((prev) =>
+        prev.map((e) =>
+          e.id === existing.id
+            ? {
+                ...e,
+                name: params.name,
+                fileType: params.fileType,
+                sourceFileName:
+                  params.sourceFileNames[0] ?? e.sourceFileName ?? params.name,
+                sourceFileNames: params.sourceFileNames,
+                countLabel: `${params.totalQs} Qs`,
+                questionCount: params.totalQs,
+                subMeta: `${params.sourceCount} source paper${params.sourceCount === 1 ? '' : 's'}`,
+                timestamp: nowLabel,
+                updatedAtIso: nowIso,
+                sizeBytes: params.sizeBytes,
+                sizeMB: Number((params.sizeBytes / (1024 * 1024)).toFixed(4)),
+                artifactId: artifactId ?? e.artifactId,
+                compilationSnapshot: enrichedSnapshot,
+                currentVersion: nextVersionNum,
+                versions: [...(e.versions ?? []), newVersion],
+              }
+            : e,
+        ),
+      );
+    } else {
+      const newEntry: HistoryEntry = {
+        id: entryId,
+        name: params.name,
+        type: 'Compilation',
+        fileType: params.fileType,
+        sourceFileName: params.sourceFileNames[0] ?? params.name,
+        sourceFileNames: params.sourceFileNames,
+        countLabel: `${params.totalQs} Qs`,
+        questionCount: params.totalQs,
+        subMeta: `${params.sourceCount} source paper${params.sourceCount === 1 ? '' : 's'}`,
+        timestamp: nowLabel,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+        status: 'Completed',
+        sizeBytes: params.sizeBytes,
+        sizeMB: Number((params.sizeBytes / (1024 * 1024)).toFixed(4)),
+        artifactId,
+        compilationSnapshot: enrichedSnapshot,
+        currentVersion: 1,
+        versions: [newVersion],
+      };
+      setHistoryEntries((prev) => [newEntry, ...prev]);
+    }
+    setStorageRefreshTick((n) => n + 1);
+    return entryId;
+  };
+
   const handleReopenHistoryEntry = (entry: HistoryEntry) => {
     if (entry.type === 'Extraction') {
       const linked = questionSets.find((s) => s.id === entry.linkedSetId);
+      const latestSnap = entry.versions
+        ?.slice()
+        .reverse()
+        .find((v) => v.questionsSnapshot)?.questionsSnapshot;
       if (linked) {
         setExtractorQuestions(linked.questions);
+      } else if (latestSnap) {
+        setExtractorQuestions(latestSnap);
       }
       setActiveView('extractor');
-      showToast(`Re-opened ${entry.name} in Question Extractor`);
+      showToast(`Re-opened "${entry.name}" in Question Extractor`);
     } else if (entry.type === 'PPTX') {
       if (entry.linkedSetId) {
         setInserterSetId(entry.linkedSetId);
       }
       setActiveView('inserter');
-      showToast(`Re-opened ${entry.name} in PPT Inserter`);
+      showToast(`Re-opened "${entry.name}" in PPT Inserter`);
     } else {
+      if (entry.compilationSnapshot) {
+        setReopenedCompilationSnapshot({
+          ...entry.compilationSnapshot,
+          projectId: entry.id,
+        });
+        setReopenedCompilationTick((n) => n + 1);
+      }
       setActiveView('compilation');
-      showToast(`Re-opened ${entry.name} in Compilation`);
+      showToast(`Re-opened "${entry.name}" in Compilation`);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleDownloadHistoryEntry = async (entry: HistoryEntry) => {
+  const handleDownloadHistoryEntry = async (
+    entry: HistoryEntry,
+    version?: ProjectVersion,
+  ) => {
+    const targetName = version?.name ?? entry.name;
+    const targetArtifactId = version?.artifactId ?? entry.artifactId;
+    if (targetArtifactId) {
+      const cached = await getArtifactBlob(targetArtifactId);
+      if (cached?.blob) {
+        triggerBlobDownload(cached.blob, targetName);
+        showToast(
+          `Downloaded ${targetName} (${formatExactBytes(cached.blob.size)})`,
+        );
+        return;
+      }
+    }
+
     const linked =
       questionSets.find((s) => s.id === entry.linkedSetId) ?? questionSets[0];
 
     if (entry.type === 'PPTX') {
       await exportToPptx({
-        deckName: entry.name,
+        deckName: targetName,
         templateName: template.fileName,
         template,
         slideLayoutIndex: template.isUploadedMaster ? 1 : 3,
         placementMode: template.isUploadedMaster ? 'template' : 'right-half',
         optionLayout: 'stacked',
         subjectLabel: linked.subject,
-        questions: linked.questions,
+        questions: version?.questionsSnapshot ?? linked.questions,
         fontSizePt: 18,
         autoFit: true,
         includePassages: false,
         darkTheme: theme === 'dark',
       });
-      showToast(`Downloaded ${entry.name}`);
-    } else if (entry.type === 'Compilation') {
+      showToast(`Downloaded ${targetName}`);
+      return;
+    }
+
+    if (entry.type === 'Compilation') {
+      const snap = version?.compilationSnapshot ?? entry.compilationSnapshot;
+      const targetFormat = version?.fileType ?? entry.fileType ?? 'DOCX';
+      if (snap) {
+        const activeSets = snap.orderedSetIds
+          .filter((id) => snap.selectedSetIds.includes(id))
+          .map((id) => questionSets.find((s) => s.id === id))
+          .filter((s): s is QuestionSet => Boolean(s));
+        const { sections } = buildCompiledSections({
+          activeSets: activeSets.length > 0 ? activeSets : [linked],
+          deselectedKeys: new Set(snap.deselectedQuestionIds ?? []),
+          customSectionHeadings: snap.customSectionHeadings ?? {},
+          mergedQuestionOverrides: snap.mergedQuestionOverrides ?? {},
+          numberingMode: snap.numberingMode ?? 'original',
+          customStartNumber: snap.customStartNumber ?? 1,
+          customNumberPrefix: snap.customNumberPrefix ?? '',
+          removeHindi: snap.removeHindi ?? true,
+        });
+        const cfg = {
+          title: snap.title,
+          includeSectionHeadings: snap.includeSectionHeadings,
+          pageBreaksBetweenSets: snap.pageBreaksBetweenSets,
+          includeSourceReferences: snap.includeSourceReferences,
+          numberingMode: snap.numberingMode,
+          customStartNumber: snap.customStartNumber,
+          customNumberPrefix: snap.customNumberPrefix,
+          optionFormat: snap.optionFormat,
+          optionLayout: snap.optionLayout,
+          paragraphSpacingPt: snap.paragraphSpacingPt,
+          removeHindi: snap.removeHindi,
+          includeExplanations: snap.includeExplanations,
+          includePassages: snap.includePassages,
+          titlePage: snap.titlePage,
+          headerFooter: snap.headerFooter,
+        };
+        let blob: Blob;
+        if (targetFormat === 'PDF') {
+          blob = await buildCompiledPdfBlob(sections, cfg);
+        } else if (targetFormat === 'XLSX') {
+          blob = await buildCompiledXlsxBlob(sections, cfg);
+        } else if (targetFormat === 'TXT') {
+          blob = buildCompiledTxtBlob(sections, cfg);
+        } else {
+          blob = await buildCompiledDocxBlob(sections, cfg);
+        }
+        triggerBlobDownload(blob, targetName);
+        showToast(`Downloaded ${targetName}`);
+        return;
+      }
+
       await exportToDocx({
-        title: entry.name.replace(/\.[^.]+$/, ''),
+        title: targetName.replace(/\.[^.]+$/, ''),
         questions: linked.questions,
         includeOptionE: false,
         includeExplanations: true,
         maintainOriginalNumbering: true,
         removeHindi: true,
+        filename: targetName,
       });
-      showToast(`Downloaded ${entry.name}`);
-    } else {
-      exportToTxt({
-        title: entry.name,
-        questions: linked.questions,
-        includeOptionE: false,
-        includeExplanations: true,
-        maintainOriginalNumbering: true,
-        removeHindi: true,
-        filename: `${entry.name.replace(/\.[^.]+$/, '')}_extracted.txt`,
+      showToast(`Downloaded ${targetName}`);
+      return;
+    }
+
+    exportToTxt({
+      title: targetName,
+      questions: version?.questionsSnapshot ?? linked.questions,
+      includeOptionE: false,
+      includeExplanations: true,
+      maintainOriginalNumbering: true,
+      removeHindi: true,
+      filename: `${targetName.replace(/\.[^.]+$/, '')}_extracted.txt`,
+    });
+    showToast(`Downloaded extracted questions for ${targetName}`);
+  };
+
+  const handleRenameHistoryEntry = (id: string, newName: string) => {
+    const nowIso = new Date().toISOString();
+    const nowLabel = formatNowTimestamp();
+    setHistoryEntries((prev) =>
+      prev.map((entry) => {
+        if (entry.id !== id) return entry;
+        const nextVer =
+          Math.max(
+            entry.currentVersion ?? 1,
+            ...(entry.versions ?? []).map((v) => v.versionNumber),
+          ) + 1;
+        const verRecord: ProjectVersion = {
+          id: `${entry.id}-v${nextVer}-${Date.now()}`,
+          versionNumber: nextVer,
+          name: newName,
+          timestamp: nowLabel,
+          createdAtIso: nowIso,
+          note: `Renamed project from "${entry.name}" to "${newName}"`,
+          sizeBytes: entry.sizeBytes ?? 0,
+          questionCount: entry.questionCount,
+          slideCount: entry.slideCount,
+          fileType: entry.fileType ?? 'DOCX',
+          artifactId: entry.artifactId,
+          compilationSnapshot: entry.compilationSnapshot
+            ? {
+                ...entry.compilationSnapshot,
+                title: newName.replace(/\.[^.]+$/, ''),
+              }
+            : undefined,
+        };
+        return {
+          ...entry,
+          name: newName,
+          timestamp: nowLabel,
+          updatedAtIso: nowIso,
+          currentVersion: nextVer,
+          compilationSnapshot: verRecord.compilationSnapshot,
+          versions: [...(entry.versions ?? []), verRecord],
+        };
+      }),
+    );
+    showToast(`Renamed project to "${newName}"`);
+  };
+
+  const handleDuplicateHistoryEntry = (entry: HistoryEntry) => {
+    const nowIso = new Date().toISOString();
+    const nowLabel = formatNowTimestamp();
+    const extMatch = entry.name.match(/(\.[^.]+)$/);
+    const ext = extMatch ? extMatch[1] : '';
+    const base = ext ? entry.name.slice(0, -ext.length) : entry.name;
+    const copyName = `${base} (Copy)${ext}`;
+    const copyId = `hist-copy-${Date.now()}`;
+
+    let clonedSetId = entry.linkedSetId;
+    if (entry.type === 'Extraction' && entry.linkedSetId) {
+      const origSet = questionSets.find((s) => s.id === entry.linkedSetId);
+      if (origSet) {
+        clonedSetId = `set-copy-${Date.now()}`;
+        const clonedSet: QuestionSet = {
+          ...origSet,
+          id: clonedSetId,
+          name: `${origSet.name} (Copy)`,
+          createdAt: nowLabel,
+          createdAtIso: nowIso,
+        };
+        setQuestionSets((prev) => [clonedSet, ...prev]);
+      }
+    }
+
+    const newArtifactId = entry.artifactId
+      ? `art-${copyId}-v1`
+      : undefined;
+    if (entry.artifactId && newArtifactId) {
+      void cloneArtifactBlob(entry.artifactId, newArtifactId, copyName).then(
+        () => setStorageRefreshTick((n) => n + 1),
+      );
+    }
+
+    const clonedSnapshot = entry.compilationSnapshot
+      ? {
+          ...entry.compilationSnapshot,
+          projectId: copyId,
+          title: `${entry.compilationSnapshot.title} (Copy)`,
+          savedAtIso: nowIso,
+        }
+      : undefined;
+
+    const duplicated: HistoryEntry = {
+      ...entry,
+      id: copyId,
+      name: copyName,
+      linkedSetId: clonedSetId,
+      artifactId: newArtifactId,
+      compilationSnapshot: clonedSnapshot,
+      timestamp: nowLabel,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+      currentVersion: 1,
+      versions: [
+        {
+          id: `${copyId}-v1`,
+          versionNumber: 1,
+          name: copyName,
+          timestamp: nowLabel,
+          createdAtIso: nowIso,
+          note: `Duplicated from "${entry.name}"`,
+          sizeBytes: entry.sizeBytes ?? 0,
+          questionCount: entry.questionCount,
+          slideCount: entry.slideCount,
+          fileType: entry.fileType ?? 'DOCX',
+          artifactId: newArtifactId,
+          compilationSnapshot: clonedSnapshot,
+        },
+      ],
+    };
+
+    setHistoryEntries((prev) => [duplicated, ...prev]);
+    setStorageRefreshTick((n) => n + 1);
+    showToast(`Duplicated "${entry.name}" as "${copyName}"`);
+  };
+
+  const handleRestoreHistoryVersion = (
+    entryId: string,
+    version: ProjectVersion,
+  ) => {
+    const nowIso = new Date().toISOString();
+    const nowLabel = formatNowTimestamp();
+
+    const targetEntry = historyEntries.find((e) => e.id === entryId);
+    if (!targetEntry) return;
+
+    if (version.questionsSnapshot && targetEntry.linkedSetId) {
+      setQuestionSets((prev) =>
+        prev.map((s) =>
+          s.id === targetEntry.linkedSetId
+            ? {
+                ...s,
+                questions: version.questionsSnapshot!,
+                totalCount: version.questionsSnapshot!.length,
+              }
+            : s,
+        ),
+      );
+    }
+
+    const nextVer =
+      Math.max(
+        targetEntry.currentVersion ?? 1,
+        ...(targetEntry.versions ?? []).map((v) => v.versionNumber),
+      ) + 1;
+
+    const restoredRecord: ProjectVersion = {
+      id: `${entryId}-v${nextVer}-${Date.now()}`,
+      versionNumber: nextVer,
+      name: version.name,
+      timestamp: nowLabel,
+      createdAtIso: nowIso,
+      note: `Restored from v${version.versionNumber} (${version.timestamp})`,
+      sizeBytes: version.sizeBytes,
+      questionCount: version.questionCount,
+      slideCount: version.slideCount,
+      fileType: version.fileType,
+      artifactId: version.artifactId,
+      questionsSnapshot: version.questionsSnapshot,
+      compilationSnapshot: version.compilationSnapshot,
+    };
+
+    setHistoryEntries((prev) =>
+      prev.map((e) =>
+        e.id === entryId
+          ? {
+              ...e,
+              name: version.name,
+              fileType: version.fileType,
+              sizeBytes: version.sizeBytes,
+              sizeMB: Number((version.sizeBytes / (1024 * 1024)).toFixed(4)),
+              questionCount: version.questionCount ?? e.questionCount,
+              slideCount: version.slideCount ?? e.slideCount,
+              countLabel:
+                e.type === 'PPTX'
+                  ? `${version.slideCount ?? e.slideCount ?? 0} slides`
+                  : `${version.questionCount ?? e.questionCount ?? 0} Qs`,
+              artifactId: version.artifactId ?? e.artifactId,
+              compilationSnapshot:
+                version.compilationSnapshot ?? e.compilationSnapshot,
+              timestamp: nowLabel,
+              updatedAtIso: nowIso,
+              currentVersion: nextVer,
+              versions: [...(e.versions ?? []), restoredRecord],
+            }
+          : e,
+      ),
+    );
+    showToast(`Restored "${version.name}" to v${version.versionNumber}`);
+  };
+
+  const handleRequestDeleteHistoryEntry = (entry: HistoryEntry) => {
+    setPendingConfirm({
+      title: `Permanently delete "${entry.name}"?`,
+      description: `This will permanently remove "${entry.name}", all ${entry.versions?.length ?? 1} saved version(s), and any cached output files from local browser storage. This action cannot be undone.`,
+      confirmLabel: 'Delete Permanently',
+      destructive: true,
+      onConfirm: async () => {
+        const artifactIds = Array.from(
+          new Set(
+            [
+              entry.artifactId,
+              ...(entry.versions ?? []).map((v) => v.artifactId),
+            ].filter((x): x is string => Boolean(x)),
+          ),
+        );
+        await deleteArtifactBlobs(artifactIds);
+        setHistoryEntries((prev) => prev.filter((e) => e.id !== entry.id));
+        setStorageRefreshTick((n) => n + 1);
+        showToast(`Permanently deleted "${entry.name}"`);
+      },
+    });
+  };
+
+  const handleExportStudioBackup = () => {
+    const { blob, fileName } = buildStudioBackupBlob({
+      questionSets,
+      historyEntries,
+    });
+    triggerBlobDownload(blob, fileName);
+    showToast(
+      `Exported recoverable backup ${fileName} (${formatExactBytes(blob.size)})`,
+    );
+  };
+
+  const handleSaveBackupToDrive = () => {
+    const { blob, fileName } = buildStudioBackupBlob({
+      questionSets,
+      historyEntries,
+    });
+    void requestSaveBlobToDrive({
+      blob,
+      fileName,
+      mimeType: 'application/json',
+      onSuccess: () => {
+        showToast(`Saved studio backup "${fileName}" to Google Drive`);
+      },
+    });
+  };
+
+  const handleImportBackupFile = async (file: File) => {
+    try {
+      const backup = await parseStudioBackupFile(file);
+      const dateStr = new Date(backup.exportedAtIso).toLocaleString();
+      setPendingConfirm({
+        title: `Restore Alexandria Studio Backup?`,
+        description: `Backup created ${dateStr} contains ${backup.questionSets.length} question set(s) and ${backup.historyEntries.length} archival project(s). Confirming will merge and restore these records into your studio.`,
+        confirmLabel: 'Restore Backup',
+        destructive: false,
+        onConfirm: async () => {
+          setQuestionSets((prev) => {
+            const map = new Map<string, QuestionSet>();
+            prev.forEach((s) => map.set(s.id, s));
+            backup.questionSets.forEach((s) => map.set(s.id, s));
+            return Array.from(map.values());
+          });
+          setHistoryEntries((prev) => {
+            const map = new Map<string, HistoryEntry>();
+            prev.forEach((e) => map.set(e.id, e));
+            backup.historyEntries.forEach((e) => map.set(e.id, e));
+            return Array.from(map.values());
+          });
+          if (backup.compilationDraft) {
+            saveCompilationDraft(backup.compilationDraft);
+            setReopenedCompilationSnapshot(backup.compilationDraft);
+            setReopenedCompilationTick((n) => n + 1);
+          }
+          if (backup.savedCommands?.length) {
+            try {
+              localStorage.setItem(
+                STORAGE_KEYS.savedCommands,
+                JSON.stringify(backup.savedCommands),
+              );
+            } catch {
+              // Ignore
+            }
+          }
+          setStorageRefreshTick((n) => n + 1);
+          showToast(
+            `Restored ${backup.questionSets.length} set(s) and ${backup.historyEntries.length} history project(s) from backup`,
+          );
+        },
       });
-      showToast(`Downloaded extracted questions for ${entry.name}`);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Could not read backup file.',
+      );
     }
   };
 
@@ -708,36 +1438,110 @@ export default function App() {
               mimeType:
                 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
               onSuccess: () => {
+                const nowIso = new Date().toISOString();
+                const nowLabel = formatNowTimestamp();
+                const linkedSet = questionSets.find((s) => s.id === setId);
+                const histId = `hist-${Date.now()}`;
+                const artifactId = `art-${histId}-v1`;
+                void saveArtifactBlob({
+                  id: artifactId,
+                  fileName,
+                  blob,
+                }).then(() => setStorageRefreshTick((n) => n + 1));
+
                 const newEntry: HistoryEntry = {
-                  id: `hist-${Date.now()}`,
+                  id: histId,
                   name: fileName,
+                  sourceFileName: linkedSet?.sourceFileName ?? fileName,
+                  sourceFileNames: [linkedSet?.sourceFileName ?? fileName],
                   type: 'PPTX',
+                  fileType: 'PPTX',
                   countLabel: `${slideCount} slides`,
+                  slideCount,
+                  questionCount: linkedSet?.questions.length,
                   subMeta: 'Saved to Google Drive',
-                  timestamp: formatNowTimestamp(),
+                  timestamp: nowLabel,
+                  createdAtIso: nowIso,
+                  updatedAtIso: nowIso,
                   status: 'Completed',
-                  sizeMB: Number((blob.size / (1024 * 1024)).toFixed(3)),
+                  sizeMB: Number((blob.size / (1024 * 1024)).toFixed(4)),
                   sizeBytes: blob.size,
                   linkedSetId: setId,
+                  artifactId,
+                  currentVersion: 1,
+                  versions: [
+                    {
+                      id: `${histId}-v1`,
+                      versionNumber: 1,
+                      name: fileName,
+                      timestamp: nowLabel,
+                      createdAtIso: nowIso,
+                      note: `Saved ${slideCount}-slide deck to Google Drive`,
+                      sizeBytes: blob.size,
+                      slideCount,
+                      questionCount: linkedSet?.questions.length,
+                      fileType: 'PPTX',
+                      artifactId,
+                    },
+                  ],
                 };
                 setHistoryEntries((prev) => [newEntry, ...prev]);
+                setStorageRefreshTick((n) => n + 1);
               },
             });
           }}
-          onRecordHistory={(deckName, slideCount, setId, sizeBytes) => {
+          onRecordHistory={(deckName, slideCount, setId, sizeBytes, blob) => {
+            const nowIso = new Date().toISOString();
+            const nowLabel = formatNowTimestamp();
+            const linkedSet = questionSets.find((s) => s.id === setId);
+            const histId = `hist-${Date.now()}`;
+            const actualBytes = blob?.size ?? sizeBytes ?? 0;
+            const artifactId = blob ? `art-${histId}-v1` : undefined;
+            if (blob && artifactId) {
+              void saveArtifactBlob({
+                id: artifactId,
+                fileName: deckName,
+                blob,
+              }).then(() => setStorageRefreshTick((n) => n + 1));
+            }
             const newEntry: HistoryEntry = {
-              id: `hist-${Date.now()}`,
+              id: histId,
               name: deckName,
+              sourceFileName: linkedSet?.sourceFileName ?? deckName,
+              sourceFileNames: [linkedSet?.sourceFileName ?? deckName],
               type: 'PPTX',
+              fileType: 'PPTX',
               countLabel: `${slideCount} slides`,
+              slideCount,
+              questionCount: linkedSet?.questions.length,
               subMeta: '16:9 Widescreen',
-              timestamp: formatNowTimestamp(),
+              timestamp: nowLabel,
+              createdAtIso: nowIso,
+              updatedAtIso: nowIso,
               status: 'Completed',
-              sizeMB: Number(((sizeBytes ?? 0) / (1024 * 1024)).toFixed(3)),
-              sizeBytes,
+              sizeMB: Number((actualBytes / (1024 * 1024)).toFixed(4)),
+              sizeBytes: actualBytes,
               linkedSetId: setId,
+              artifactId,
+              currentVersion: 1,
+              versions: [
+                {
+                  id: `${histId}-v1`,
+                  versionNumber: 1,
+                  name: deckName,
+                  timestamp: nowLabel,
+                  createdAtIso: nowIso,
+                  note: `Generated ${slideCount}-slide PowerPoint deck`,
+                  sizeBytes: actualBytes,
+                  slideCount,
+                  questionCount: linkedSet?.questions.length,
+                  fileType: 'PPTX',
+                  artifactId,
+                },
+              ],
             };
             setHistoryEntries((prev) => [newEntry, ...prev]);
+            setStorageRefreshTick((n) => n + 1);
           }}
           onToast={showToast}
         />
@@ -746,43 +1550,39 @@ export default function App() {
       {activeView === 'compilation' && (
         <CompilationView
           questionSets={questionSets}
+          reopenedSnapshot={reopenedCompilationSnapshot}
+          reopenedVersionTick={reopenedCompilationTick}
           onSendCompiledToInserter={handleSendCompiledToInserter}
-          onSaveDocxToDrive={({ blob, fileName, totalQs, sourceCount }) => {
+          onSaveDocxToDrive={({
+            blob,
+            fileName,
+            totalQs,
+            sourceCount,
+            sourceFileNames,
+            snapshot,
+          }) => {
             void requestSaveBlobToDrive({
               blob,
               fileName,
               mimeType:
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
               onSuccess: () => {
-                const newEntry: HistoryEntry = {
-                  id: `hist-${Date.now()}`,
+                handleSaveCompilationProjectSnapshot({
+                  projectId: snapshot.projectId,
                   name: fileName,
-                  type: 'Compilation',
-                  countLabel: `${totalQs} Qs`,
-                  subMeta: `${sourceCount} source paper${sourceCount === 1 ? '' : 's'} · Google Drive`,
-                  timestamp: formatNowTimestamp(),
-                  status: 'Completed',
-                  sizeMB: Number((blob.size / (1024 * 1024)).toFixed(3)),
+                  fileType: 'DOCX',
+                  totalQs,
+                  sourceCount,
+                  sourceFileNames,
                   sizeBytes: blob.size,
-                };
-                setHistoryEntries((prev) => [newEntry, ...prev]);
+                  blob,
+                  snapshot,
+                  note: `Uploaded DOCX to Google Drive (${totalQs} Qs)`,
+                });
               },
             });
           }}
-          onRecordHistory={(name, totalQs, sourceCount, sizeBytes) => {
-            const newEntry: HistoryEntry = {
-              id: `hist-${Date.now()}`,
-              name,
-              type: 'Compilation',
-              countLabel: `${totalQs} Qs`,
-              subMeta: `${sourceCount} source paper${sourceCount === 1 ? '' : 's'}`,
-              timestamp: formatNowTimestamp(),
-              status: 'Completed',
-              sizeMB: Number(((sizeBytes ?? 0) / (1024 * 1024)).toFixed(3)),
-              sizeBytes,
-            };
-            setHistoryEntries((prev) => [newEntry, ...prev]);
-          }}
+          onSaveProjectSnapshot={handleSaveCompilationProjectSnapshot}
           onToast={showToast}
         />
       )}
@@ -799,15 +1599,21 @@ export default function App() {
           driveUser={driveUser}
           isSigningIn={isSigningIn}
           driveRefreshTick={driveRefreshTick}
+          storageRefreshTick={storageRefreshTick}
           onDriveSignIn={() => void handleDriveSignIn()}
           onDriveLogout={() => void handleDriveLogout()}
           onDriveAuthExpired={handleDriveAuthExpired}
           onReopenEntry={handleReopenHistoryEntry}
-          onDownloadEntry={(entry) => void handleDownloadHistoryEntry(entry)}
-          onDeleteEntry={(id, name) => {
-            setHistoryEntries((prev) => prev.filter((e) => e.id !== id));
-            showToast(`Removed ${name} from history`);
-          }}
+          onDownloadEntry={(entry, version) =>
+            void handleDownloadHistoryEntry(entry, version)
+          }
+          onRenameEntry={handleRenameHistoryEntry}
+          onDuplicateEntry={handleDuplicateHistoryEntry}
+          onRestoreVersion={handleRestoreHistoryVersion}
+          onRequestDeleteEntry={handleRequestDeleteHistoryEntry}
+          onExportBackup={handleExportStudioBackup}
+          onSaveBackupToDrive={handleSaveBackupToDrive}
+          onImportBackupFile={(file) => void handleImportBackupFile(file)}
           onImportDriveFile={(file) => {
             if (!accessToken) {
               showToast('Please sign in to Google Drive first.');
