@@ -87,7 +87,7 @@ export function TopNavBar({
             <button
               type="button"
               onClick={() => handleNavClick('extractor')}
-              className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 min-h-[40px] sm:min-h-[42px] rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 min-h-[40px] sm:min-h-[42px] rounded-lg bg-gradient-to-r from-primary to-primary-container hover:brightness-110 text-on-primary font-label text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
               <span>Launch Studio</span>
               <span className="material-symbols-outlined text-base">

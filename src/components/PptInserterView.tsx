@@ -1502,7 +1502,7 @@ export function PptInserterView({
     : activePlacementMode === 'right-half' || activePlacementMode === 'left-half'
       ? '#000000'
       : theme === 'dark'
-        ? '#10131F'
+        ? '#0B0F1A'
         : '#FFFFFF';
 
   const defaultBoardTextColor =

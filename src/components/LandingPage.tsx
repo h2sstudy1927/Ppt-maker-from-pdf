@@ -40,7 +40,7 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
     <div className="flex flex-col min-h-[calc(100vh-4rem)]">
       <main className="flex-1">
         {/* Hero Section */}
-        <section className="relative overflow-hidden pt-10 pb-14 sm:pt-16 sm:pb-20 lg:pt-24 lg:pb-32">
+        <section className="relative overflow-hidden pt-10 pb-14 sm:pt-16 sm:pb-20 lg:pt-24 lg:pb-32 bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--color-primary)_16%,transparent),transparent_55%),radial-gradient(ellipse_at_bottom_left,color-mix(in_srgb,var(--color-secondary)_12%,transparent),transparent_50%)]">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
               {/* Left Column: Editorial Copy & CTAs */}
@@ -70,7 +70,7 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
                   <button
                     type="button"
                     onClick={() => onNavigate('inserter')}
-                    className="inline-flex items-center justify-center gap-2.5 px-6 min-h-[48px] rounded-lg bg-primary-container hover:bg-primary text-on-primary-container font-label text-sm font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-2.5 px-6 min-h-[48px] rounded-lg bg-gradient-to-r from-primary to-primary-container hover:brightness-110 text-on-primary font-label text-sm font-semibold shadow-[0_8px_24px_color-mix(in_srgb,var(--color-primary)_30%,transparent)] transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <span className="material-symbols-outlined text-lg">
                       slideshow
@@ -193,7 +193,7 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
               {/* Card 1: PPT Inserter */}
               <article
                 onClick={() => onNavigate('inserter')}
-                className="rounded-xl bg-surface-container-low p-6 sm:p-7 space-y-5 hover:bg-surface-container transition-colors duration-200 cursor-pointer border border-outline-variant/15"
+                className="rounded-xl bg-surface-container-low p-6 sm:p-7 space-y-5 hover:bg-surface-container hover:border-primary/45 transition-all duration-200 cursor-pointer border border-outline-variant/20"
               >
                 <div className="w-11 h-11 rounded-lg bg-primary/15 text-primary flex items-center justify-center">
                   <span className="material-symbols-outlined text-2xl">
@@ -221,7 +221,7 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
               {/* Card 2: Question Extractor */}
               <article
                 onClick={() => onNavigate('extractor')}
-                className="rounded-xl bg-surface-container-low p-7 space-y-5 hover:bg-surface-container transition-colors duration-200 cursor-pointer border border-outline-variant/15"
+                className="rounded-xl bg-surface-container-low p-7 space-y-5 hover:bg-surface-container hover:border-secondary/45 transition-all duration-200 cursor-pointer border border-outline-variant/20"
               >
                 <div className="w-11 h-11 rounded-lg bg-secondary/15 text-secondary flex items-center justify-center">
                   <span className="material-symbols-outlined text-2xl">
@@ -249,7 +249,7 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
               {/* Card 3: Compilation & Archival History */}
               <article
                 onClick={() => onNavigate('compilation')}
-                className="rounded-xl bg-surface-container-low p-7 space-y-5 hover:bg-surface-container transition-colors duration-200 cursor-pointer border border-outline-variant/15"
+                className="rounded-xl bg-surface-container-low p-7 space-y-5 hover:bg-surface-container hover:border-tertiary/45 transition-all duration-200 cursor-pointer border border-outline-variant/20"
               >
                 <div className="w-11 h-11 rounded-lg bg-tertiary/15 text-tertiary flex items-center justify-center">
                   <span className="material-symbols-outlined text-2xl">
@@ -295,8 +295,8 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6">
-              <div className="rounded-xl bg-surface-container p-6 flex items-start gap-4">
-                <div className="w-10 h-10 rounded-lg bg-surface-container-high text-primary font-label text-sm font-semibold flex items-center justify-center shrink-0 tabular-nums">
+              <div className="rounded-xl bg-surface-container p-6 flex items-start gap-4 border border-outline-variant/15">
+                <div className="w-10 h-10 rounded-lg bg-primary/15 text-primary font-label text-sm font-semibold flex items-center justify-center shrink-0 tabular-nums">
                   01
                 </div>
                 <div className="space-y-1.5">
@@ -311,8 +311,8 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
                 </div>
               </div>
 
-              <div className="rounded-xl bg-surface-container p-6 flex items-start gap-4">
-                <div className="w-10 h-10 rounded-lg bg-surface-container-high text-primary font-label text-sm font-semibold flex items-center justify-center shrink-0 tabular-nums">
+              <div className="rounded-xl bg-surface-container p-6 flex items-start gap-4 border border-outline-variant/15">
+                <div className="w-10 h-10 rounded-lg bg-secondary/15 text-secondary font-label text-sm font-semibold flex items-center justify-center shrink-0 tabular-nums">
                   02
                 </div>
                 <div className="space-y-1.5">
@@ -326,8 +326,8 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
                 </div>
               </div>
 
-              <div className="rounded-xl bg-surface-container p-6 flex items-start gap-4">
-                <div className="w-10 h-10 rounded-lg bg-surface-container-high text-secondary font-label text-sm font-semibold flex items-center justify-center shrink-0 tabular-nums">
+              <div className="rounded-xl bg-surface-container p-6 flex items-start gap-4 border border-outline-variant/15">
+                <div className="w-10 h-10 rounded-lg bg-tertiary/15 text-tertiary font-label text-sm font-semibold flex items-center justify-center shrink-0 tabular-nums">
                   03
                 </div>
                 <div className="space-y-1.5">
