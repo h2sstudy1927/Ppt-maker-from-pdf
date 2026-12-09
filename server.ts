@@ -29,7 +29,7 @@ function getGeminiClient(): GoogleGenAI {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   app.post('/api/ppt-command', async (req, res) => {
     try {
@@ -208,6 +208,91 @@ Rules:
         err instanceof Error
           ? err.message
           : 'Failed to process prompt command.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/ocr-page', async (req, res) => {
+    try {
+      const {
+        imageDataUrl,
+        pageNumber,
+        excludeHindi = true,
+        ignoreHandwritten = true,
+        preserveMath = true,
+      } = req.body ?? {};
+
+      if (
+        typeof imageDataUrl !== 'string' ||
+        !imageDataUrl.startsWith('data:image/')
+      ) {
+        res.status(400).json({ error: 'A valid page image data URL is required.' });
+        return;
+      }
+
+      const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) {
+        res.status(400).json({ error: 'Invalid base64 image format.' });
+        return;
+      }
+
+      const mimeType = match[1];
+      const base64Data = match[2];
+      const ai = getGeminiClient();
+
+      const rules: string[] = [
+        'EXACT EXTRACTION ONLY: Transcribe the exact printed wording verbatim. Never paraphrase, silently fix grammar, or invent missing options or content.',
+        'Keep original question numbering (e.g., 1., 2., Q.12) and option labels ((A), (B), (C), (D)) exactly as printed.',
+        'If any word, number, or option is genuinely smudged, blurred, or cut off on the page, write [unreadable] at that exact position instead of guessing.',
+        'If a question includes a figure, circuit, graph, or diagram, insert [Diagram: concise factual label] on a line inside that question.',
+      ];
+
+      if (excludeHindi) {
+        rules.push(
+          'Exclude Hindi / Devanagari translations while keeping all English text and equations intact.',
+        );
+      }
+      if (ignoreHandwritten) {
+        rules.push(
+          'Ignore handwritten annotations, rough calculations, ticks, and margin scribbles.',
+        );
+      }
+      if (preserveMath) {
+        rules.push(
+          'Preserve all mathematical expressions accurately using Unicode symbols: superscripts (⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ), subscripts (₀₁₂₃₄₅₆₇₈₉), roots (√, ∛), fractions (a/b or (a+b)/(c+d)), calculus (∫, d/dx, ∂, ∑, lim), Greek letters (α, β, γ, θ, λ, π, Ω, Δ), geometry (∠, △, ⊥, ∥), matrices ([a, b; c, d]), determinants (|...|), and tables formatted as pipe rows (| Col 1 | Col 2 |).',
+        );
+      }
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Transcribe page ${Number(pageNumber) || 1} of this exam question paper following every rule strictly. Output plain text only (no markdown code fences).`,
+              },
+              {
+                inlineData: {
+                  mimeType,
+                  data: base64Data,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction: rules.join('\n'),
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const text = (response.text ?? '').trim();
+      res.json({ text, pageNumber: Number(pageNumber) || 1 });
+    } catch (err) {
+      console.error('Error in /api/ocr-page:', err);
+      const message =
+        err instanceof Error ? err.message : 'Failed to run Vision OCR on page.';
       res.status(500).json({ error: message });
     }
   });

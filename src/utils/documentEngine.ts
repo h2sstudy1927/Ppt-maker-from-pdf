@@ -1,14 +1,27 @@
 import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type {
   ExtractedQuestion,
   ExtractionOptions,
+  ExtractionProgressInfo,
   OptionLayoutMode,
   PptxTemplate,
   SlideCustomStyle,
   TextBoxPlacementMode,
 } from '../types';
+import {
+  splitScriptSegments,
+  toSubscriptUnicode,
+  toSuperscriptUnicode,
+} from './mathText';
+import {
+  analyzeQuestionQuality,
+  parseQuestionsFromPages,
+  parseQuestionsFromRawText,
+} from './questionParser';
 import {
   formatOptionTag,
   formatQuestionPrefix,
@@ -16,55 +29,15 @@ import {
   inspectUploadedPptxTemplate,
 } from './pptxTemplateEngine';
 
-const TO_SUPERSCRIPT: Record<string, string> = {
-  '0': '⁰',
-  '1': '¹',
-  '2': '²',
-  '3': '³',
-  '4': '⁴',
-  '5': '⁵',
-  '6': '⁶',
-  '7': '⁷',
-  '8': '⁸',
-  '9': '⁹',
-  '+': '⁺',
-  '-': '⁻',
-  '=': '⁼',
-  '(': '⁽',
-  ')': '⁾',
-  n: 'ⁿ',
-  i: 'ⁱ',
+// Re-export parser & QC utilities for consumers
+export {
+  analyzeQuestionQuality,
+  parseQuestionsFromPages,
+  parseQuestionsFromRawText,
 };
 
-const TO_SUBSCRIPT: Record<string, string> = {
-  '0': '₀',
-  '1': '₁',
-  '2': '₂',
-  '3': '₃',
-  '4': '₄',
-  '5': '₅',
-  '6': '₆',
-  '7': '₇',
-  '8': '₈',
-  '9': '₉',
-  '+': '₊',
-  '-': '₋',
-  '=': '₌',
-  '(': '₍',
-  ')': '₎',
-};
-
-function toSuperscriptUnicode(text: string): string {
-  return Array.from(text)
-    .map((ch) => TO_SUPERSCRIPT[ch] ?? ch)
-    .join('');
-}
-
-function toSubscriptUnicode(text: string): string {
-  return Array.from(text)
-    .map((ch) => TO_SUBSCRIPT[ch] ?? ch)
-    .join('');
-}
+// Configure PDF.js worker using Vite's bundled asset URL (relative-path safe for GitHub Pages)
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -77,17 +50,30 @@ function triggerDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function cleanText(raw: string, options: ExtractionOptions): string {
-  let out = raw;
-  if (options.excludeHindi) {
-    out = out.replace(/[\u0900-\u097F]+/g, ' ');
-  }
-  return out.replace(/\s+/g, ' ').trim();
+function sanitizeFilename(base: string, ext: string): string {
+  const clean = base
+    .replace(/\.[^.]+$/, '')
+    .replace(/[^a-zA-Z0-9_\- ]+/g, '')
+    .trim()
+    .replace(/\s+/g, '_');
+  return `${clean || 'Alexandria_Export'}.${ext}`;
+}
+
+function wrapIfCompound(expr: string): string {
+  const t = expr.trim();
+  if (!t) return '';
+  if (/^[A-Za-z0-9α-ωΑ-Ω⁰¹²³⁴⁵⁶⁷⁸⁹₀-₉.]+$/.test(t)) return t;
+  if (t.startsWith('(') && t.endsWith(')')) return t;
+  return `(${t})`;
 }
 
 /**
- * Recursively extracts text from Word OMML (<m:oMath>) nodes, preserving
- * superscripts (<m:sSup>), subscripts (<m:sSub>), fractions (<m:f>), and roots (<m:rad>).
+ * Recursively extracts text from Word OMML (<m:oMath>) nodes, preserving:
+ * - superscripts (<m:sSup>), subscripts (<m:sSub>), sub-superscripts (<m:sSubSup>)
+ * - fractions (<m:f>)
+ * - square, cube, and nth roots (<m:rad> with <m:deg>)
+ * - integrals, summations, and products (<m:nary>)
+ * - matrices (<m:m>) and determinants / delimiters (<m:d>)
  */
 function extractOmmlNode(node: Element): string {
   const local = node.localName;
@@ -135,15 +121,96 @@ function extractOmmlNode(node: Element): string {
       if (child.localName === 'num') num += extractOmmlNode(child);
       else if (child.localName === 'den') den += extractOmmlNode(child);
     }
-    return `${num.trim()}/${den.trim()}`;
+    return `${wrapIfCompound(num)}/${wrapIfCompound(den)}`;
   }
 
   if (local === 'rad') {
+    let deg = '';
+    let expr = '';
+    for (const child of Array.from(node.children)) {
+      if (child.localName === 'deg') deg += extractOmmlNode(child);
+      else if (child.localName === 'e') expr += extractOmmlNode(child);
+    }
+    const cleanDeg = deg.trim();
+    const cleanExpr = expr.trim();
+    if (cleanDeg === '3') return `∛(${cleanExpr})`;
+    if (cleanDeg === '4') return `∜(${cleanExpr})`;
+    if (cleanDeg && cleanDeg !== '2') {
+      return `${toSuperscriptUnicode(cleanDeg)}√(${cleanExpr})`;
+    }
+    return `√(${cleanExpr})`;
+  }
+
+  if (local === 'nary') {
+    let op = '∫';
+    let sub = '';
+    let sup = '';
+    let expr = '';
+    for (const child of Array.from(node.children)) {
+      if (child.localName === 'naryPr') {
+        const chrEl = Array.from(child.children).find(
+          (c) => c.localName === 'chr',
+        );
+        const val = chrEl?.getAttribute('m:val') ?? chrEl?.getAttribute('val');
+        if (val) op = val;
+      } else if (child.localName === 'sub') {
+        sub += extractOmmlNode(child);
+      } else if (child.localName === 'sup') {
+        sup += extractOmmlNode(child);
+      } else if (child.localName === 'e') {
+        expr += extractOmmlNode(child);
+      }
+    }
+    const subStr = sub.trim() ? toSubscriptUnicode(sub.trim()) : '';
+    const supStr = sup.trim() ? toSuperscriptUnicode(sup.trim()) : '';
+    return `${op}${subStr}${supStr} ${expr.trim()}`.trim();
+  }
+
+  if (local === 'm') {
+    const rows: string[] = [];
+    for (const child of Array.from(node.children)) {
+      if (child.localName === 'mr') {
+        const cells: string[] = [];
+        for (const cell of Array.from(child.children)) {
+          if (cell.localName === 'e') {
+            cells.push(extractOmmlNode(cell).trim());
+          }
+        }
+        rows.push(cells.join(', '));
+      }
+    }
+    return `[${rows.join('; ')}]`;
+  }
+
+  if (local === 'd') {
+    let beg = '(';
+    let end = ')';
+    const items: string[] = [];
+    for (const child of Array.from(node.children)) {
+      if (child.localName === 'dPr') {
+        const begEl = Array.from(child.children).find(
+          (c) => c.localName === 'begChr',
+        );
+        const endEl = Array.from(child.children).find(
+          (c) => c.localName === 'endChr',
+        );
+        beg =
+          begEl?.getAttribute('m:val') ?? begEl?.getAttribute('val') ?? beg;
+        end =
+          endEl?.getAttribute('m:val') ?? endEl?.getAttribute('val') ?? end;
+      } else if (child.localName === 'e') {
+        items.push(extractOmmlNode(child).trim());
+      }
+    }
+    return `${beg}${items.join(', ')}${end}`;
+  }
+
+  if (local === 'bar' || local === 'acc') {
     let expr = '';
     for (const child of Array.from(node.children)) {
       if (child.localName === 'e') expr += extractOmmlNode(child);
     }
-    return `√(${expr.trim()})`;
+    return expr;
   }
 
   let out = '';
@@ -182,6 +249,15 @@ function extractDocxParagraphText(p: Element): string {
             runText += ' ';
           } else if (rLocal === 'br' || rLocal === 'cr') {
             runText += '\n';
+          } else if (rLocal === 'sym') {
+            const ch =
+              rChild.getAttribute('w:char') ?? rChild.getAttribute('char');
+            if (ch) {
+              const code = parseInt(ch, 16);
+              if (!Number.isNaN(code)) {
+                runText += String.fromCharCode(code);
+              }
+            }
           }
         }
 
@@ -210,160 +286,266 @@ function extractDocxParagraphText(p: Element): string {
 }
 
 /**
- * Splits lines that contain multiple inline options like:
- * "(A) 44/625   (B) 216/625" -> ["(A) 44/625", "(B) 216/625"]
+ * Extracts a Word <w:tbl> table into pipe-delimited rows ("| col1 | col2 |")
+ * so mathematical tables and Match-the-Following matrices remain verbatim and structured.
  */
-function expandInlineOptions(rawLines: string[]): string[] {
-  const expanded: string[] = [];
-  for (const rawLine of rawLines) {
-    const line = rawLine.trim();
-    if (!line) continue;
-
-    // Split before (B), (C), (D) when multiple options appear on one line
-    const parts = line
-      .split(/(?=\s+\([B-D]\)\s+)/i)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    expanded.push(...parts);
+function extractDocxTableLines(tbl: Element): string[] {
+  const lines: string[] = [];
+  const rows = Array.from(tbl.children).filter((c) => c.localName === 'tr');
+  for (const row of rows) {
+    const cells = Array.from(row.children).filter((c) => c.localName === 'tc');
+    const cellValues = cells.map((tc) => {
+      const paras = Array.from(tc.getElementsByTagNameNS('*', 'p'));
+      return paras
+        .map((p) => extractDocxParagraphText(p).trim())
+        .filter(Boolean)
+        .join(' ')
+        .replace(/\|/g, '/')
+        .trim();
+    });
+    if (cellValues.some(Boolean)) {
+      lines.push(`| ${cellValues.join(' | ')} |`);
+    }
   }
-  return expanded;
+  return lines;
 }
 
-function parseQuestionsFromRawText(
+const QUICK_Q_DETECT_REGEX =
+  /^(?:(?:Question|Ques\.?|Q\.?)\s*\d{1,3}\s*[\.\):\-]?\s+|(?:\(\d{1,3}\)|\d{1,3}[\.\)])\s+).+/i;
+
+function estimateQuestionsInLines(lines: string[]): number {
+  let count = 0;
+  for (const l of lines) {
+    if (QUICK_Q_DETECT_REGEX.test(l.trim())) count += 1;
+  }
+  return count;
+}
+
+async function renderPdfPageToDataUrl(
+  page: pdfjsLib.PDFPageProxy,
+): Promise<string | undefined> {
+  if (typeof document === 'undefined') return undefined;
+  try {
+    const viewport = page.getViewport({ scale: 1.2 });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+    // Release canvas bitmap memory immediately
+    canvas.width = 0;
+    canvas.height = 0;
+    return dataUrl;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Extracts multi-page text and visual page previews from real PDF documents via PDF.js,
+ * capturing per-page failures without aborting and reporting exact per-page progress.
+ */
+async function extractPdfPageTexts(
+  file: File,
+  onProgress?: (info: ExtractionProgressInfo) => void,
+): Promise<{
+  pageTexts: string[];
+  pageImages: string[];
+  pageCount: number;
+  failedPages: number[];
+}> {
+  const data = new Uint8Array(await file.arrayBuffer());
+  const loadingTask = pdfjsLib.getDocument({ data });
+  const pdf = await loadingTask.promise;
+  const pageCount = pdf.numPages;
+  const pageTexts: string[] = [];
+  const pageImages: string[] = [];
+  const failedPages: number[] = [];
+  let runningQuestionsEstimate = 0;
+  const maxVisualPreviewPages = 40;
+
+  for (let p = 1; p <= pageCount; p++) {
+    try {
+      const page = await pdf.getPage(p);
+      const content = await page.getTextContent();
+
+      interface PositionedItem {
+        str: string;
+        x: number;
+        y: number;
+        h: number;
+        w: number;
+      }
+
+      const items: PositionedItem[] = [];
+      for (const rawItem of content.items) {
+        if (!('str' in rawItem) || !rawItem.str) continue;
+        const tr = rawItem.transform;
+        const x = tr[4] ?? 0;
+        const y = tr[5] ?? 0;
+        const h = Math.abs(rawItem.height || tr[3] || 10);
+        const w = Math.abs(rawItem.width || 0);
+        items.push({ str: rawItem.str, x, y, h, w });
+      }
+
+      // Group items into visual lines by Y-coordinate (PDF origin is bottom-left)
+      items.sort((a, b) => {
+        if (Math.abs(b.y - a.y) > 4.5) return b.y - a.y;
+        return a.x - b.x;
+      });
+
+      const lines: PositionedItem[][] = [];
+      for (const item of items) {
+        const lastLine = lines[lines.length - 1];
+        if (!lastLine) {
+          lines.push([item]);
+          continue;
+        }
+        const refY = lastLine[0].y;
+        const refH = Math.max(8, lastLine[0].h);
+        if (Math.abs(item.y - refY) <= refH * 0.55) {
+          lastLine.push(item);
+        } else {
+          lines.push([item]);
+        }
+      }
+
+      const renderedLines: string[] = [];
+      for (const line of lines) {
+        line.sort((a, b) => a.x - b.x);
+        const baselineY = line[0].y;
+        const baselineH = Math.max(8, line[0].h);
+        let lineStr = '';
+
+        for (let idx = 0; idx < line.length; idx++) {
+          const cur = line[idx];
+          const prev = idx > 0 ? line[idx - 1] : null;
+          const text = cur.str;
+          const trimmedTok = text.trim();
+
+          const isSmallElevated =
+            idx > 0 &&
+            cur.y > baselineY + baselineH * 0.22 &&
+            cur.h < baselineH * 0.86 &&
+            /^[0-9+\-=()a-z]+$/.test(trimmedTok) &&
+            trimmedTok.length <= 6;
+
+          const isSmallLowered =
+            idx > 0 &&
+            cur.y < baselineY - baselineH * 0.2 &&
+            cur.h < baselineH * 0.86 &&
+            /^[0-9+\-=()aehijklmnoprstuvx]+$/.test(trimmedTok) &&
+            trimmedTok.length <= 6;
+
+          if (prev && !isSmallElevated && !isSmallLowered) {
+            const gap = cur.x - (prev.x + prev.w);
+            if (
+              gap > baselineH * 0.22 &&
+              !lineStr.endsWith(' ') &&
+              !text.startsWith(' ')
+            ) {
+              lineStr += ' ';
+            }
+          }
+
+          if (isSmallElevated) {
+            lineStr += toSuperscriptUnicode(trimmedTok);
+          } else if (isSmallLowered) {
+            lineStr += toSubscriptUnicode(trimmedTok);
+          } else {
+            lineStr += text;
+          }
+        }
+
+        const trimmed = lineStr.replace(/\s+/g, ' ').trim();
+        if (trimmed) renderedLines.push(trimmed);
+      }
+
+      pageTexts.push(renderedLines.join('\n'));
+      runningQuestionsEstimate += estimateQuestionsInLines(renderedLines);
+
+      if (p <= maxVisualPreviewPages) {
+        const imgUrl = await renderPdfPageToDataUrl(page);
+        pageImages.push(imgUrl ?? '');
+      } else {
+        pageImages.push('');
+      }
+    } catch (pageErr) {
+      console.warn(`Failed to extract PDF page ${p}:`, pageErr);
+      failedPages.push(p);
+      pageTexts.push('');
+      pageImages.push('');
+    }
+
+    const pagePct = Math.round(10 + (p / Math.max(1, pageCount)) * 58);
+    onProgress?.({
+      stage: 'extracting-pages',
+      stageLabel: `Extracting page ${p} of ${pageCount}`,
+      pagesProcessed: p,
+      totalPages: pageCount,
+      questionsDetected: runningQuestionsEstimate,
+      failedPages: [...failedPages],
+      percent: Math.min(68, pagePct),
+    });
+  }
+
+  return { pageTexts, pageImages, pageCount, failedPages };
+}
+
+export function reparseQuestionText(
   rawText: string,
   sourceName: string,
   options: ExtractionOptions,
 ): ExtractedQuestion[] {
-  const cleaned = options.excludeHindi
-    ? rawText.replace(/[\u0900-\u097F]+/g, ' ')
-    : rawText;
-
-  const lines = expandInlineOptions(cleaned.split(/\r?\n/));
-
-  const questions: ExtractedQuestion[] = [];
-  let current: {
-    number: number;
-    stemLines: string[];
-    options: string[];
-  } | null = null;
-
-  const qStartRegex = /^(?:Q\.?\s*)?(\d{1,3})[\.\)]\s+(.+)$/i;
-  const optRegex = /^(?:\(([A-D])\)|([A-D])[\.\)])\s*(.*)$/i;
-
-  for (const line of lines) {
-    const qMatch = line.match(qStartRegex);
-    if (qMatch) {
-      if (current) {
-        questions.push(
-          finalizeParsedQuestion(current, sourceName, questions.length + 1),
-        );
-      }
-      current = {
-        number: parseInt(qMatch[1], 10),
-        stemLines: [qMatch[2].trim()],
-        options: [],
-      };
-      continue;
-    }
-
-    const optMatch = line.match(optRegex);
-    if (optMatch && current) {
-      const optLetter = (optMatch[1] || optMatch[2]).toUpperCase();
-      const optIdx = ['A', 'B', 'C', 'D'].indexOf(optLetter);
-      const val = (optMatch[3] ?? '').trim();
-      if (optIdx >= 0) {
-        current.options[optIdx] = val;
-      } else {
-        current.options.push(val);
-      }
-      continue;
-    }
-
-    if (current) {
-      if (current.options.length === 0) {
-        current.stemLines.push(line);
-      } else {
-        const lastIdx = current.options.length - 1;
-        current.options[lastIdx] = `${current.options[lastIdx] ?? ''} ${line}`.trim();
-      }
-    }
-  }
-
-  if (current) {
-    questions.push(
-      finalizeParsedQuestion(current, sourceName, questions.length + 1),
-    );
-  }
-
-  if (questions.length > 0) {
-    return questions;
-  }
-
-  const blocks = lines.filter((l) => l.length > 18).slice(0, 12);
-  if (blocks.length === 0) {
-    return [
-      {
-        id: `parsed-${Date.now()}-1`,
-        number: 1,
-        stem: `Extracted content from ${sourceName} (scanned or image-only layout — click here to enter or refine question stem).`,
-        options: ['Option A', 'Option B', 'Option C', ''],
-        confidence: 82,
-        missingOptionIndex: 3,
-        ocrCheckNote: `Check OCR: Verify extracted text from ${sourceName}.`,
-        sourceSetName: sourceName.replace(/\.[^.]+$/, ''),
-        sourceQuestionLabel: `${sourceName} · Q.01`,
-      },
-    ];
-  }
-
-  return blocks.map((block, idx) => ({
-    id: `parsed-${Date.now()}-${idx + 1}`,
-    number: idx + 1,
-    stem: cleanText(block, options),
-    options: ['Option A', 'Option B', 'Option C', 'Option D'],
-    confidence: 92,
-    sourceSetName: sourceName.replace(/\.[^.]+$/, ''),
-    sourceQuestionLabel: `${sourceName} · Q.${String(idx + 1).padStart(2, '0')}`,
-  }));
+  return parseQuestionsFromRawText(rawText, sourceName, options);
 }
 
-function finalizeParsedQuestion(
-  raw: { number: number; stemLines: string[]; options: string[] },
+export function reparseQuestionPages(
+  pageTexts: string[],
   sourceName: string,
-  seq: number,
-): ExtractedQuestion {
-  const opts: [string, string, string, string] = [
-    raw.options[0] ?? '',
-    raw.options[1] ?? '',
-    raw.options[2] ?? '',
-    raw.options[3] ?? '',
-  ];
-  const missingIdx = opts.findIndex((o) => !o);
-  return {
-    id: `parsed-${Date.now()}-${seq}`,
-    number: raw.number || seq,
-    stem: raw.stemLines.join(' ').replace(/\s+/g, ' ').trim(),
-    options: opts,
-    confidence: missingIdx >= 0 ? 86 : 98,
-    missingOptionIndex: missingIdx >= 0 ? missingIdx : undefined,
-    sourceSetName: sourceName.replace(/\.[^.]+$/, ''),
-    sourceQuestionLabel: `${sourceName.replace(/\.[^.]+$/, '')} · Q.${String(raw.number || seq).padStart(2, '0')}`,
-  };
+  options: ExtractionOptions,
+): ExtractedQuestion[] {
+  return parseQuestionsFromPages(pageTexts, sourceName, options);
+}
+
+export interface ParsedQuestionFileResult {
+  questions: ExtractedQuestion[];
+  pageCount: number;
+  fileType: 'PDF' | 'DOCX' | 'TXT';
+  rawTextPreview: string;
+  rawFullText: string;
+  pageTexts: string[];
+  pageImages: string[];
+  failedPages: number[];
+  extractionStats: ExtractionProgressInfo;
 }
 
 export async function parseUploadedQuestionFile(
   file: File,
   options: ExtractionOptions,
-): Promise<{
-  questions: ExtractedQuestion[];
-  pageCount: number;
-  fileType: 'PDF' | 'DOCX' | 'TXT';
-  rawTextPreview: string;
-}> {
+  onProgress?: (info: ExtractionProgressInfo) => void,
+): Promise<ParsedQuestionFileResult> {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   let rawText = '';
-  let pageCount = Math.max(1, Math.round(file.size / 45000));
+  let pageTexts: string[] = [];
+  let pageImages: string[] = [];
+  let failedPages: number[] = [];
+  let pageCount = 1;
   let fileType: 'PDF' | 'DOCX' | 'TXT' = 'PDF';
+
+  onProgress?.({
+    stage: 'reading-file',
+    stageLabel: `Reading ${file.name}`,
+    pagesProcessed: 0,
+    totalPages: 1,
+    questionsDetected: 0,
+    failedPages: [],
+    percent: 5,
+  });
 
   if (ext === 'docx') {
     fileType = 'DOCX';
@@ -374,96 +556,190 @@ export async function parseUploadedQuestionFile(
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(docXml, 'application/xml');
         const body = xmlDoc.getElementsByTagNameNS('*', 'body')[0] ?? xmlDoc;
-        const paragraphs = Array.from(body.getElementsByTagNameNS('*', 'p'));
 
-        // Track Word auto-numbered list counters per numId + level
         const listCounters = new Map<string, number>();
         const extractedLines: string[] = [];
 
-        for (const p of paragraphs) {
-          let text = extractDocxParagraphText(p).trim();
-          if (!text) continue;
+        // Walk direct body children in exact document order so paragraphs AND tables stay interleaved
+        const bodyChildren = Array.from(body.children);
+        const totalNodes = Math.max(1, bodyChildren.length);
 
-          // Detect Word auto-numbering (<w:pPr><w:numPr>)
-          const pPr = Array.from(p.children).find((c) => c.localName === 'pPr');
-          const numPr = pPr
-            ? Array.from(pPr.children).find((c) => c.localName === 'numPr')
-            : null;
+        for (let idx = 0; idx < bodyChildren.length; idx++) {
+          const node = bodyChildren[idx];
+          const local = node.localName;
 
-          if (numPr) {
-            const ilvlEl = Array.from(numPr.children).find(
-              (c) => c.localName === 'ilvl',
-            );
-            const numIdEl = Array.from(numPr.children).find(
-              (c) => c.localName === 'numId',
-            );
-            const ilvl =
-              ilvlEl?.getAttribute('w:val') ?? ilvlEl?.getAttribute('val') ?? '0';
-            const numId =
-              numIdEl?.getAttribute('w:val') ??
-              numIdEl?.getAttribute('val') ??
-              '1';
+          if (local === 'p') {
+            let text = extractDocxParagraphText(node).trim();
+            if (!text) continue;
 
-            if (numId !== '0') {
-              const key = `${numId}:${ilvl}`;
-              const nextVal = (listCounters.get(key) ?? 0) + 1;
-              listCounters.set(key, nextVal);
+            const pPr = Array.from(node.children).find((c) => c.localName === 'pPr');
+            const numPr = pPr
+              ? Array.from(pPr.children).find((c) => c.localName === 'numPr')
+              : null;
 
-              if (ilvl === '0') {
-                // Reset nested option counter whenever a new top-level question starts
-                listCounters.set(`${numId}:1`, 0);
-                if (!/^(?:Q\.?\s*)?\d+[\.\)]/.test(text) && !/^\([A-D]\)/i.test(text)) {
-                  text = `${nextVal}. ${text}`;
-                }
-              } else if (ilvl === '1' && nextVal >= 1 && nextVal <= 4) {
-                const letter = ['A', 'B', 'C', 'D'][nextVal - 1];
-                if (!/^(?:\([A-D]\)|[A-D][\.\)])/i.test(text)) {
-                  text = `(${letter}) ${text}`;
+            if (numPr) {
+              const ilvlEl = Array.from(numPr.children).find(
+                (c) => c.localName === 'ilvl',
+              );
+              const numIdEl = Array.from(numPr.children).find(
+                (c) => c.localName === 'numId',
+              );
+              const ilvl =
+                ilvlEl?.getAttribute('w:val') ?? ilvlEl?.getAttribute('val') ?? '0';
+              const numId =
+                numIdEl?.getAttribute('w:val') ??
+                numIdEl?.getAttribute('val') ??
+                '1';
+
+              if (numId !== '0') {
+                const key = `${numId}:${ilvl}`;
+                const nextVal = (listCounters.get(key) ?? 0) + 1;
+                listCounters.set(key, nextVal);
+
+                if (ilvl === '0') {
+                  listCounters.set(`${numId}:1`, 0);
+                  if (
+                    !/^(?:Q\.?\s*)?\d+[\.\)]/.test(text) &&
+                    !/^\([A-E]\)/i.test(text)
+                  ) {
+                    text = `${nextVal}. ${text}`;
+                  }
+                } else if (ilvl === '1' && nextVal >= 1 && nextVal <= 5) {
+                  const letter = ['A', 'B', 'C', 'D', 'E'][nextVal - 1];
+                  if (!/^(?:\([A-E]\)|[A-E][\.\)])/i.test(text)) {
+                    text = `(${letter}) ${text}`;
+                  }
                 }
               }
             }
+
+            extractedLines.push(text);
+          } else if (local === 'tbl') {
+            const tableLines = extractDocxTableLines(node);
+            extractedLines.push(...tableLines);
           }
 
-          extractedLines.push(text);
+          if (idx % 20 === 0 || idx === bodyChildren.length - 1) {
+            const estPages = Math.max(1, Math.ceil(extractedLines.length / 28));
+            const pct = Math.round(12 + ((idx + 1) / totalNodes) * 56);
+            onProgress?.({
+              stage: 'extracting-pages',
+              stageLabel: `Parsing Word XML structure (${idx + 1}/${totalNodes} blocks)`,
+              pagesProcessed: estPages,
+              totalPages: estPages,
+              questionsDetected: estimateQuestionsInLines(extractedLines),
+              failedPages: [],
+              percent: Math.min(68, pct),
+            });
+          }
         }
 
         rawText = extractedLines.join('\n');
-        pageCount = Math.max(1, Math.ceil(paragraphs.length / 22));
+        const linesPerPage = 28;
+        pageCount = Math.max(1, Math.ceil(extractedLines.length / linesPerPage));
+        pageTexts = [];
+        for (let i = 0; i < extractedLines.length; i += linesPerPage) {
+          pageTexts.push(extractedLines.slice(i, i + linesPerPage).join('\n'));
+        }
+        if (pageTexts.length === 0) pageTexts = [''];
       }
     } catch {
       rawText = '';
+      pageTexts = [''];
+      failedPages = [1];
     }
   } else if (ext === 'txt' || ext === 'md') {
     fileType = 'TXT';
     rawText = await file.text();
-    pageCount = Math.max(1, Math.ceil(rawText.split('\n').length / 35));
+    const splitLines = rawText.split(/\r?\n/);
+    const linesPerPage = 36;
+    pageCount = Math.max(1, Math.ceil(splitLines.length / linesPerPage));
+    for (let i = 0; i < splitLines.length; i += linesPerPage) {
+      pageTexts.push(splitLines.slice(i, i + linesPerPage).join('\n'));
+    }
+    if (pageTexts.length === 0) pageTexts = [''];
+    onProgress?.({
+      stage: 'extracting-pages',
+      stageLabel: `Segmented ${pageCount} text page${pageCount === 1 ? '' : 's'}`,
+      pagesProcessed: pageCount,
+      totalPages: pageCount,
+      questionsDetected: estimateQuestionsInLines(splitLines),
+      failedPages: [],
+      percent: 68,
+    });
   } else {
     fileType = 'PDF';
-    const buf = await file.arrayBuffer();
-    const decoder = new TextDecoder('latin1');
-    const pdfRaw = decoder.decode(buf.slice(0, Math.min(buf.byteLength, 250000)));
-    const pageMatches = pdfRaw.match(/\/Type\s*\/Page\b/g);
-    if (pageMatches && pageMatches.length > 0) {
-      pageCount = pageMatches.length;
+    try {
+      const pdfResult = await extractPdfPageTexts(file, onProgress);
+      pageTexts = pdfResult.pageTexts;
+      pageImages = pdfResult.pageImages;
+      failedPages = pdfResult.failedPages;
+      pageCount = Math.max(1, pdfResult.pageCount);
+      rawText = pageTexts.join('\n');
+    } catch (err) {
+      console.warn('PDF.js extraction failed:', err);
+      rawText = '';
+      pageTexts = [''];
+      pageImages = [];
+      failedPages = [1];
+      pageCount = 1;
     }
-    const textChunks: string[] = [];
-    const parensRegex = /\(([^()\\]{4,180})\)/g;
-    let m: RegExpExecArray | null;
-    while ((m = parensRegex.exec(pdfRaw)) !== null) {
-      const candidate = m[1].replace(/[^\x20-\x7E]/g, ' ').trim();
-      if (/[a-zA-Z]{3,}/.test(candidate)) {
-        textChunks.push(candidate);
-      }
-    }
-    rawText = textChunks.join('\n');
   }
 
-  const questions = parseQuestionsFromRawText(rawText, file.name, options);
+  // Stage 3: Question boundary detection & shared passage binding
+  onProgress?.({
+    stage: 'detecting-boundaries',
+    stageLabel: 'Detecting question boundaries & shared passages',
+    pagesProcessed: pageCount,
+    totalPages: pageCount,
+    questionsDetected: estimateQuestionsInLines(rawText.split(/\r?\n/)),
+    failedPages,
+    percent: 78,
+  });
+
+  // Yield a macro-frame so the UI renders the real stage progress before parsing
+  await new Promise((resolve) => setTimeout(resolve, 16));
+
+  const questions = parseQuestionsFromPages(pageTexts, file.name, options);
+
+  // Stage 4: Math & table verification pass
+  onProgress?.({
+    stage: 'analyzing-math',
+    stageLabel: `Verified math & structures across ${questions.length} question${questions.length === 1 ? '' : 's'}`,
+    pagesProcessed: pageCount,
+    totalPages: pageCount,
+    questionsDetected: questions.length,
+    failedPages,
+    percent: 90,
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 16));
+
+  // Stage 5: Quality Control summary complete -> ONLY NOW emit 100%
+  const finalStats: ExtractionProgressInfo = {
+    stage: 'completed',
+    stageLabel:
+      failedPages.length > 0
+        ? `Completed with ${failedPages.length} failed page${failedPages.length === 1 ? '' : 's'}`
+        : 'Extraction & Quality Control complete',
+    pagesProcessed: pageCount - failedPages.length,
+    totalPages: pageCount,
+    questionsDetected: questions.length,
+    failedPages,
+    percent: 100,
+  };
+  onProgress?.(finalStats);
+
   return {
     questions,
     pageCount,
     fileType,
-    rawTextPreview: rawText.slice(0, 1200),
+    rawTextPreview: rawText.slice(0, 2400),
+    rawFullText: rawText,
+    pageTexts,
+    pageImages,
+    failedPages,
+    extractionStats: finalStats,
   };
 }
 
@@ -473,83 +749,35 @@ export async function parseUploadedPptxTemplate(
   return inspectUploadedPptxTemplate(file);
 }
 
-const SUP_TO_PLAIN: Record<string, string> = {
-  '⁰': '0',
-  '¹': '1',
-  '²': '2',
-  '³': '3',
-  '⁴': '4',
-  '⁵': '5',
-  '⁶': '6',
-  '⁷': '7',
-  '⁸': '8',
-  '⁹': '9',
-  '⁺': '+',
-  '⁻': '-',
-  '⁼': '=',
-  '⁽': '(',
-  '⁾': ')',
-  'ⁿ': 'n',
-  'ⁱ': 'i',
-};
-
-const SUB_TO_PLAIN: Record<string, string> = {
-  '₀': '0',
-  '₁': '1',
-  '₂': '2',
-  '₃': '3',
-  '₄': '4',
-  '₅': '5',
-  '₆': '6',
-  '₇': '7',
-  '₈': '8',
-  '₉': '9',
-};
-
 function toPptxTextRuns(
   text: string,
   baseOpts: PptxGenJS.TextPropsOptions,
 ): PptxGenJS.TextProps[] {
-  const runs: PptxGenJS.TextProps[] = [];
-  let buf = '';
-  let mode: 'normal' | 'sup' | 'sub' = 'normal';
+  return splitScriptSegments(text).map((seg) => ({
+    text: seg.text,
+    options: {
+      ...baseOpts,
+      superscript: seg.mode === 'sup' ? true : undefined,
+      subscript: seg.mode === 'sub' ? true : undefined,
+    },
+  }));
+}
 
-  const flush = () => {
-    if (!buf) return;
-    runs.push({
-      text: buf,
-      options: {
-        ...baseOpts,
-        superscript: mode === 'sup' ? true : undefined,
-        subscript: mode === 'sub' ? true : undefined,
-      },
-    });
-    buf = '';
-  };
-
-  for (const ch of text) {
-    if (SUP_TO_PLAIN[ch]) {
-      if (mode !== 'sup') {
-        flush();
-        mode = 'sup';
-      }
-      buf += SUP_TO_PLAIN[ch];
-    } else if (SUB_TO_PLAIN[ch]) {
-      if (mode !== 'sub') {
-        flush();
-        mode = 'sub';
-      }
-      buf += SUB_TO_PLAIN[ch];
-    } else {
-      if (mode !== 'normal') {
-        flush();
-        mode = 'normal';
-      }
-      buf += ch;
-    }
-  }
-  flush();
-  return runs;
+function toDocxTextRuns(
+  text: string,
+  opts: { bold?: boolean; italics?: boolean; size?: number },
+): TextRun[] {
+  return splitScriptSegments(text).map(
+    (seg) =>
+      new TextRun({
+        text: seg.text,
+        bold: opts.bold,
+        italics: opts.italics,
+        size: opts.size,
+        superScript: seg.mode === 'sup' ? true : undefined,
+        subScript: seg.mode === 'sub' ? true : undefined,
+      }),
+  );
 }
 
 export async function buildPptxBlob(params: {
@@ -566,7 +794,9 @@ export async function buildPptxBlob(params: {
   fontSizePt: number;
   autoFit: boolean;
   includePassages: boolean;
+  includeAnswerKeySlide?: boolean;
   darkTheme: boolean;
+  onProgress?: (current: number, total: number) => void;
 }): Promise<Blob> {
   // 1) TRUE XML-LEVEL TEMPLATE CLONING whenever the user uploaded a real .pptx master!
   if (params.template?.rawBuffer) {
@@ -581,6 +811,8 @@ export async function buildPptxBlob(params: {
       fontSizePt: params.fontSizePt,
       autoFit: params.autoFit,
       includePassages: params.includePassages,
+      includeAnswerKeySlide: params.includeAnswerKeySlide,
+      onProgress: params.onProgress,
     });
   }
 
@@ -618,6 +850,10 @@ export async function buildPptxBlob(params: {
   const effectiveSize = params.autoFit
     ? Math.min(params.fontSizePt, 22)
     : params.fontSizePt;
+
+  const answerItems = params.questions.filter((q) => Boolean(q.explanation?.trim()));
+  const willAddAnswer = Boolean(params.includeAnswerKeySlide) && answerItems.length > 0;
+  const totalCount = params.questions.length + (willAddAnswer ? 1 : 0);
 
   params.questions.forEach((q, idx) => {
     const slide = pptx.addSlide();
@@ -728,6 +964,7 @@ export async function buildPptxBlob(params: {
           : 1.15,
         margin: 4,
       });
+      params.onProgress?.(idx + 1, totalCount);
       return;
     }
 
@@ -873,7 +1110,50 @@ export async function buildPptxBlob(params: {
       align: 'right',
       color: mutedHex,
     });
+    params.onProgress?.(idx + 1, totalCount);
   });
+
+  if (willAddAnswer) {
+    const answerSlide = pptx.addSlide();
+    answerSlide.background = { color: bgHex };
+    const lines: PptxGenJS.TextProps[] = [
+      {
+        text: 'Answer Key & Explanations',
+        options: {
+          fontSize: Math.min(22, effectiveSize + 2),
+          bold: true,
+          color: textHex,
+          fontFace,
+          breakLine: true,
+        },
+      },
+    ];
+    answerItems.slice(0, 12).forEach((q, i) => {
+      const runs = toPptxTextRuns(
+        `${formatQuestionPrefix(q.number, cs?.questionPrefix)}${q.explanation ?? ''}`,
+        {
+          fontSize: Math.max(11, effectiveSize - 4),
+          color: optTextHex,
+          fontFace,
+        },
+      );
+      if (runs.length > 0 && i < answerItems.length - 1) {
+        runs[runs.length - 1].options = {
+          ...runs[runs.length - 1].options,
+          breakLine: true,
+        };
+      }
+      lines.push(...runs);
+    });
+    answerSlide.addText(lines, {
+      x: 0.6,
+      y: 0.6,
+      w: 8.8,
+      h: 4.5,
+      valign: 'top',
+    });
+    params.onProgress?.(totalCount, totalCount);
+  }
 
   return (await pptx.write({ outputType: 'blob' })) as Blob;
 }
@@ -892,13 +1172,16 @@ export async function exportToPptx(params: {
   fontSizePt: number;
   autoFit: boolean;
   includePassages: boolean;
+  includeAnswerKeySlide?: boolean;
   darkTheme: boolean;
-}) {
+  onProgress?: (current: number, total: number) => void;
+}): Promise<Blob> {
   const outBlob = await buildPptxBlob(params);
   const safeName = params.deckName.endsWith('.pptx')
     ? params.deckName
     : `${params.deckName}.pptx`;
   triggerDownload(outBlob, safeName);
+  return outBlob;
 }
 
 export async function buildDocxBlob(params: {
@@ -936,7 +1219,7 @@ export async function buildDocxBlob(params: {
       new Paragraph({
         children: [
           new TextRun({ text: `${num}. `, bold: true, size: 24 }),
-          new TextRun({ text: stem, size: 24 }),
+          ...toDocxTextRuns(stem, { size: 24 }),
         ],
         spacing: { before: 200, after: 120 },
       }),
@@ -948,7 +1231,7 @@ export async function buildDocxBlob(params: {
         new Paragraph({
           children: [
             new TextRun({ text: `   (${letters[oIdx]}) `, bold: true, size: 22 }),
-            new TextRun({ text: opt || '[Empty]', size: 22 }),
+            ...toDocxTextRuns(opt || '[Empty]', { size: 22 }),
           ],
           spacing: { after: 60 },
         }),
@@ -960,7 +1243,7 @@ export async function buildDocxBlob(params: {
         new Paragraph({
           children: [
             new TextRun({ text: '   (E) ', bold: true, size: 22 }),
-            new TextRun({ text: q.optionE, size: 22 }),
+            ...toDocxTextRuns(q.optionE, { size: 22 }),
           ],
           spacing: { after: 60 },
         }),
@@ -977,7 +1260,7 @@ export async function buildDocxBlob(params: {
               italics: true,
               size: 20,
             }),
-            new TextRun({ text: q.explanation, italics: true, size: 20 }),
+            ...toDocxTextRuns(q.explanation, { italics: true, size: 20 }),
           ],
           spacing: { after: 160 },
         }),
@@ -999,9 +1282,16 @@ export async function exportToDocx(params: {
   includeExplanations: boolean;
   maintainOriginalNumbering: boolean;
   removeHindi: boolean;
-}) {
+  filename?: string;
+}): Promise<Blob> {
   const blob = await buildDocxBlob(params);
-  triggerDownload(blob, 'Combined_Science_Bank_2024.docx');
+  const name = params.filename
+    ? params.filename.endsWith('.docx')
+      ? params.filename
+      : `${params.filename}.docx`
+    : sanitizeFilename(params.title, 'docx');
+  triggerDownload(blob, name);
+  return blob;
 }
 
 export function buildTxtBlob(params: {
@@ -1049,7 +1339,9 @@ export function exportToTxt(params: {
   maintainOriginalNumbering: boolean;
   removeHindi: boolean;
   filename?: string;
-}) {
+}): Blob {
   const blob = buildTxtBlob(params);
-  triggerDownload(blob, params.filename ?? 'Compiled_Question_Bank.txt');
+  const name = params.filename ?? sanitizeFilename(params.title, 'txt');
+  triggerDownload(blob, name);
+  return blob;
 }

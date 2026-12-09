@@ -40,6 +40,7 @@ import type {
   ThemeMode,
 } from './types';
 import {
+  analyzeQuestionQuality,
   exportToDocx,
   exportToPptx,
   exportToTxt,
@@ -109,7 +110,7 @@ export default function App() {
   });
   const [extractorQuestions, setExtractorQuestions] = useState<
     ExtractedQuestion[]
-  >(INITIAL_QUESTION_SETS[0].questions);
+  >(() => analyzeQuestionQuality(INITIAL_QUESTION_SETS[0].questions));
   const [inserterSetId, setInserterSetId] = useState<string>(
     INITIAL_QUESTION_SETS[1].id,
   );
@@ -266,6 +267,7 @@ export default function App() {
         !q.options[q.missingOptionIndex],
     ).length;
 
+    const estimatedBytes = new Blob([JSON.stringify(questions)]).size;
     const newHistory: HistoryEntry = {
       id: `hist-${Date.now()}`,
       name: docName,
@@ -275,7 +277,8 @@ export default function App() {
       hasWarning: missingCount > 0,
       timestamp: formatNowTimestamp(),
       status: missingCount > 0 ? 'Needs Review' : 'Completed',
-      sizeMB: 145,
+      sizeMB: Number((estimatedBytes / (1024 * 1024)).toFixed(3)),
+      sizeBytes: estimatedBytes,
       linkedSetId: newSetId,
     };
     setHistoryEntries((prev) => [newHistory, ...prev]);
@@ -296,6 +299,32 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleSendCompiledToInserter = (
+    title: string,
+    questions: ExtractedQuestion[],
+  ) => {
+    const cleanFileName = `${title.replace(/[^a-zA-Z0-9_\- ]+/g, '').trim().replace(/\s+/g, '_') || 'Compiled_Bank'}.docx`;
+    const newSetId = `set-comp-${Date.now()}`;
+    const newSet: QuestionSet = {
+      id: newSetId,
+      name: `${title} (${questions.length} Qs)`,
+      subject: title,
+      sourceFileName: cleanFileName,
+      fileType: 'DOCX',
+      pageCount: Math.max(1, Math.ceil(questions.length / 5)),
+      totalCount: questions.length,
+      questions,
+      createdAt: formatNowTimestamp(),
+    };
+    setQuestionSets((prev) => [newSet, ...prev]);
+    setInserterSetId(newSetId);
+    setActiveView('inserter');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast(
+      `Loaded compiled bank "${title}" (${questions.length} Qs) into PPT Inserter`,
+    );
+  };
+
   const handleUploadQuestionFileForInserter = async (file: File) => {
     try {
       const parsed = await parseUploadedQuestionFile(file, {
@@ -311,10 +340,16 @@ export default function App() {
         name: file.name,
         fileType: parsed.fileType,
         pageCount: parsed.pageCount,
-        sizeLabel: `${parsed.pageCount} pages · ${parsed.fileType} · ${sizeMB} MB`,
+        sizeLabel: `${parsed.pageCount} page${parsed.pageCount === 1 ? '' : 's'} · ${parsed.fileType} · ${sizeMB} MB`,
         status: 'Completed',
         progress: 100,
         rawTextPreview: parsed.rawTextPreview,
+        rawFullText: parsed.rawFullText,
+        pageTexts: parsed.pageTexts,
+        pageImages: parsed.pageImages,
+        failedPages: parsed.failedPages,
+        questionsDetected: parsed.questions.length,
+        extractionStats: parsed.extractionStats,
       };
       setQueuedDocs((prev) => [newDoc, ...prev]);
       setActiveDocId(newDocId);
@@ -375,10 +410,16 @@ export default function App() {
       name: downloadedFile.name,
       fileType: parsed.fileType,
       pageCount: parsed.pageCount,
-      sizeLabel: `${parsed.pageCount} pages · Google Drive · ${sizeMB} MB`,
+      sizeLabel: `${parsed.pageCount} page${parsed.pageCount === 1 ? '' : 's'} · Google Drive · ${sizeMB} MB`,
       status: 'Completed',
       progress: 100,
       rawTextPreview: parsed.rawTextPreview,
+      rawFullText: parsed.rawFullText,
+      pageTexts: parsed.pageTexts,
+      pageImages: parsed.pageImages,
+      failedPages: parsed.failedPages,
+      questionsDetected: parsed.questions.length,
+      extractionStats: parsed.extractionStats,
     };
     setQueuedDocs((prev) => [newDoc, ...prev]);
     setActiveDocId(newDocId);
@@ -590,7 +631,7 @@ export default function App() {
     driveModal.mode === 'template' ? 'presentations' : 'documents';
 
   return (
-    <div className="min-h-screen flex flex-col bg-surface text-on-surface">
+    <div className="min-h-screen flex flex-col bg-surface text-on-surface overflow-x-clip">
       <TopNavBar
         activeView={activeView}
         onNavigate={handleNavigate}
@@ -675,14 +716,15 @@ export default function App() {
                   subMeta: 'Saved to Google Drive',
                   timestamp: formatNowTimestamp(),
                   status: 'Completed',
-                  sizeMB: Math.max(1, Math.round(blob.size / (1024 * 1024))),
+                  sizeMB: Number((blob.size / (1024 * 1024)).toFixed(3)),
+                  sizeBytes: blob.size,
                   linkedSetId: setId,
                 };
                 setHistoryEntries((prev) => [newEntry, ...prev]);
               },
             });
           }}
-          onRecordHistory={(deckName, slideCount, setId) => {
+          onRecordHistory={(deckName, slideCount, setId, sizeBytes) => {
             const newEntry: HistoryEntry = {
               id: `hist-${Date.now()}`,
               name: deckName,
@@ -691,7 +733,8 @@ export default function App() {
               subMeta: '16:9 Widescreen',
               timestamp: formatNowTimestamp(),
               status: 'Completed',
-              sizeMB: 185,
+              sizeMB: Number(((sizeBytes ?? 0) / (1024 * 1024)).toFixed(3)),
+              sizeBytes,
               linkedSetId: setId,
             };
             setHistoryEntries((prev) => [newEntry, ...prev]);
@@ -703,6 +746,7 @@ export default function App() {
       {activeView === 'compilation' && (
         <CompilationView
           questionSets={questionSets}
+          onSendCompiledToInserter={handleSendCompiledToInserter}
           onSaveDocxToDrive={({ blob, fileName, totalQs, sourceCount }) => {
             void requestSaveBlobToDrive({
               blob,
@@ -718,13 +762,14 @@ export default function App() {
                   subMeta: `${sourceCount} source paper${sourceCount === 1 ? '' : 's'} · Google Drive`,
                   timestamp: formatNowTimestamp(),
                   status: 'Completed',
-                  sizeMB: Math.max(1, Math.round(blob.size / (1024 * 1024))),
+                  sizeMB: Number((blob.size / (1024 * 1024)).toFixed(3)),
+                  sizeBytes: blob.size,
                 };
                 setHistoryEntries((prev) => [newEntry, ...prev]);
               },
             });
           }}
-          onRecordHistory={(name, totalQs, sourceCount) => {
+          onRecordHistory={(name, totalQs, sourceCount, sizeBytes) => {
             const newEntry: HistoryEntry = {
               id: `hist-${Date.now()}`,
               name,
@@ -733,7 +778,8 @@ export default function App() {
               subMeta: `${sourceCount} source paper${sourceCount === 1 ? '' : 's'}`,
               timestamp: formatNowTimestamp(),
               status: 'Completed',
-              sizeMB: 160,
+              sizeMB: Number(((sizeBytes ?? 0) / (1024 * 1024)).toFixed(3)),
+              sizeBytes,
             };
             setHistoryEntries((prev) => [newEntry, ...prev]);
           }}
@@ -744,6 +790,11 @@ export default function App() {
       {activeView === 'history' && (
         <HistoryView
           entries={historyEntries}
+          questionSetsCount={questionSets.length}
+          totalStoredQuestions={questionSets.reduce(
+            (sum, s) => sum + s.questions.length,
+            0,
+          )}
           accessToken={accessToken}
           driveUser={driveUser}
           isSigningIn={isSigningIn}
@@ -838,12 +889,12 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-20 sm:bottom-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl bg-inverse-surface text-inverse-on-surface font-label text-xs shadow-lg no-print"
+          className="fixed bottom-24 sm:bottom-6 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-md z-50 flex items-center gap-3 px-4 py-3 rounded-xl bg-inverse-surface text-inverse-on-surface font-label text-xs shadow-lg no-print"
         >
-          <span className="material-symbols-outlined text-[18px] text-inverse-primary">
+          <span className="material-symbols-outlined text-[18px] text-inverse-primary shrink-0">
             info
           </span>
-          <span>{toastMessage}</span>
+          <span className="min-w-0 break-words">{toastMessage}</span>
         </div>
       )}
     </div>

@@ -14,12 +14,53 @@ export interface ExtractionOptions {
   detectPassages: boolean;
 }
 
+export type QuestionType =
+  | 'mcq'
+  | 'multi-correct'
+  | 'assertion-reason'
+  | 'match-following'
+  | 'true-false'
+  | 'statement-based'
+  | 'passage-based'
+  | 'numerical'
+  | 'diagram';
+
+export type QualityFlagType =
+  | 'missing-option'
+  | 'uncertain-math'
+  | 'unreadable-text'
+  | 'duplicate'
+  | 'unclear-numbering'
+  | 'diagram-detected'
+  | 'multi-page-span';
+
+export type ExtractionStage =
+  | 'idle'
+  | 'reading-file'
+  | 'extracting-pages'
+  | 'detecting-boundaries'
+  | 'analyzing-math'
+  | 'running-qc'
+  | 'completed'
+  | 'failed';
+
+export interface ExtractionProgressInfo {
+  stage: ExtractionStage;
+  stageLabel: string;
+  pagesProcessed: number;
+  totalPages: number;
+  questionsDetected: number;
+  failedPages: number[];
+  percent: number;
+}
+
 export interface ExtractedQuestion {
   id: string;
   number: number;
   stem: string;
   options: [string, string, string, string];
   optionE?: string;
+  questionType?: QuestionType;
   passageId?: string;
   passageTitle?: string;
   passageText?: string;
@@ -31,6 +72,20 @@ export interface ExtractedQuestion {
   sourceSetName: string;
   sourceQuestionLabel?: string;
   marks?: string;
+  sourcePage?: number;
+  sourceEndPage?: number;
+  sourceSnippet?: string;
+  hasDiagram?: boolean;
+  diagramNote?: string;
+  mathExpressions?: string[];
+  uncertainMath?: string[];
+  unreadableFragments?: string[];
+  duplicateOfId?: string;
+  duplicateOfNumber?: number;
+  unclearNumbering?: boolean;
+  numericalAnswer?: string;
+  tableData?: string[][];
+  qualityFlags?: QualityFlagType[];
 }
 
 export interface QuestionSet {
@@ -51,9 +106,15 @@ export interface QueuedDocument {
   fileType: 'PDF' | 'DOCX' | 'TXT';
   pageCount: number;
   sizeLabel: string;
-  status: 'Processing' | 'Queued' | 'Completed';
+  status: 'Processing' | 'Queued' | 'Completed' | 'Failed';
   progress: number;
   rawTextPreview?: string;
+  rawFullText?: string;
+  pageTexts?: string[];
+  pageImages?: string[];
+  failedPages?: number[];
+  questionsDetected?: number;
+  extractionStats?: ExtractionProgressInfo;
 }
 
 export interface TemplateSlideImage {
@@ -167,5 +228,6 @@ export interface HistoryEntry {
   timestamp: string;
   status: 'Needs Review' | 'Completed';
   sizeMB: number;
+  sizeBytes?: number;
   linkedSetId?: string;
 }

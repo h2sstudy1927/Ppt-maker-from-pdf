@@ -43,6 +43,7 @@ export const INITIAL_QUESTION_SETS: QuestionSet[] = [
         stem: 'Calculate the displacement of the particle during the first 3 seconds of motion.',
         options: ['15 m', '21 m', '24 m', '30 m'],
         optionE: 'Cannot be determined',
+        questionType: 'passage-based',
         passageId: 'passage-1',
         passageTitle: 'Paragraph for Q.12 & Q.13',
         passageText:
@@ -55,6 +56,10 @@ export const INITIAL_QUESTION_SETS: QuestionSet[] = [
         sourceSetName: 'JEE_Physics_Paper_2024',
         sourceQuestionLabel: 'JEE_Physics_Paper_2024 · Q.12',
         marks: '4 Marks',
+        sourcePage: 1,
+        sourceSnippet:
+          '12. Calculate the displacement of the particle during the first 3 seconds of motion.\n(A) 15 m  (B) 21 m  (C) 24 m  (D) 30 m',
+        mathExpressions: ['v = u + at', 'a = 2 m/s²'],
       },
       {
         id: 'jee-q13',
@@ -62,16 +67,22 @@ export const INITIAL_QUESTION_SETS: QuestionSet[] = [
         stem: 'What is the kinetic energy of the particle at t = 3 s?',
         options: ['64 J', '100 J', '144 J', '196 J'],
         optionE: '225 J',
+        questionType: 'passage-based',
         passageId: 'passage-1',
         passageTitle: 'Paragraph for Q.12 & Q.13',
         passageText:
           'A particle of mass m = 2 kg moves along the x-axis under a conservative force. Its velocity-time relation is given by v = u + at where u = 4 m/s and a = 2 m/s².',
         confidence: 99,
+        ocrVerified: true,
         explanation:
           'At t = 3 s, v = 4 + 2(3) = 10 m/s. Kinetic energy K = ½mv² = ½(2)(10²) = 100 J.',
         sourceSetName: 'JEE_Physics_Paper_2024',
         sourceQuestionLabel: 'JEE_Physics_Paper_2024 · Q.13',
         marks: '4 Marks',
+        sourcePage: 1,
+        sourceSnippet:
+          '13. What is the kinetic energy of the particle at t = 3 s?\n(A) 64 J  (B) 100 J  (C) 144 J  (D) 196 J',
+        mathExpressions: ['t = 3 s'],
       },
       {
         id: 'jee-q14',
@@ -79,13 +90,19 @@ export const INITIAL_QUESTION_SETS: QuestionSet[] = [
         stem: 'A uniform rod of length L and mass M is pivoted at one end. Its moment of inertia about the pivot is:',
         options: ['ML² / 12', 'ML² / 3', 'ML² / 2', ''],
         optionE: 'ML² / 6',
+        questionType: 'mcq',
         confidence: 81,
         missingOptionIndex: 3,
+        unreadableFragments: ['[smudged / cut off]'],
         explanation:
           'By the parallel axis theorem, I = I_cm + M(L/2)² = ML²/12 + ML²/4 = ML²/3.',
         sourceSetName: 'JEE_Physics_Paper_2024',
         sourceQuestionLabel: 'JEE_Physics_Paper_2024 · Q.14',
         marks: '4 Marks',
+        sourcePage: 1,
+        sourceSnippet:
+          '14. A uniform rod of length L and mass M is pivoted at one end. Its moment of inertia about the pivot is:\n(A) ML² / 12  (B) ML² / 3  (C) ML² / 2  (D) [smudged / cut off]',
+        mathExpressions: ['ML² / 12', 'ML² / 3', 'ML² / 2'],
       },
     ],
   },

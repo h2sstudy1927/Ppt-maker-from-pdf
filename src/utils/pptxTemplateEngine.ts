@@ -863,6 +863,8 @@ export async function generatePptxFromUploadedTemplate(params: {
   fontSizePt: number;
   autoFit: boolean;
   includePassages: boolean;
+  includeAnswerKeySlide?: boolean;
+  onProgress?: (current: number, total: number) => void;
 }): Promise<Blob> {
   const {
     template,
@@ -875,6 +877,8 @@ export async function generatePptxFromUploadedTemplate(params: {
     fontSizePt,
     autoFit,
     includePassages,
+    includeAnswerKeySlide,
+    onProgress,
   } = params;
 
   if (!template.rawBuffer) {
@@ -1109,6 +1113,84 @@ export async function generatePptxFromUploadedTemplate(params: {
     if (cleanSlideRelsXml) {
       zip.file(`ppt/slides/_rels/slide${slideNum}.xml.rels`, cleanSlideRelsXml);
     }
+    onProgress?.(slideNum, questions.length + (includeAnswerKeySlide ? 1 : 0));
+  }
+
+  const answerItems = questions.filter((q) => Boolean(q.explanation?.trim()));
+  const shouldAddAnswerSlide =
+    Boolean(includeAnswerKeySlide) && answerItems.length > 0;
+  const totalGeneratedSlides = questions.length + (shouldAddAnswerSlide ? 1 : 0);
+
+  if (shouldAddAnswerSlide) {
+    const answerSlideNum = totalGeneratedSlides;
+    const answerDoc = parser.parseFromString(sourceSlideXml, 'application/xml');
+    const spList = findAllByLocalName(answerDoc, 'sp');
+    if (
+      targetTextBoxIndex !== undefined &&
+      spList[targetTextBoxIndex] !== undefined
+    ) {
+      spList[targetTextBoxIndex].remove();
+    }
+    const spTree = findFirstByLocalName(answerDoc, 'spTree');
+    if (spTree) {
+      let maxShapeId = 10;
+      for (const cNvPr of findAllByLocalName(answerDoc, 'cNvPr')) {
+        const idNum = Number(cNvPr.getAttribute('id') ?? 0);
+        if (idNum > maxShapeId) maxShapeId = idNum;
+      }
+      const box = getBoxPlacementEmu('full-width', slideW, slideH);
+      const injected = buildInjectedTextBoxShape({
+        doc: answerDoc,
+        shapeId: maxShapeId + 1,
+        xEmu: box.x,
+        yEmu: box.y,
+        cxEmu: box.cx,
+        cyEmu: box.cy,
+        autoFit: true,
+      });
+      spTree.appendChild(injected.sp);
+
+      const headerP = createParagraphEl({
+        doc: answerDoc,
+        text: 'Answer Key & Explanations',
+        templatePPr: null,
+        templateRPr: null,
+        fontSizeHundredths: Math.round(Math.min(fontSizePt + 2, 22) * 100),
+        fallbackColorHex: fallbackTextColor,
+        overrideColorHex: customStyle?.textColorHex,
+        overrideFontFamily: customStyle?.fontFamily,
+        bold: true,
+      });
+      injected.txBody.appendChild(headerP);
+
+      const answerFontPt = Math.max(11, Math.min(15, fontSizePt - 3));
+      answerItems.slice(0, 12).forEach((q) => {
+        const pEl = createParagraphEl({
+          doc: answerDoc,
+          text: `${formatQuestionPrefix(q.number, customStyle?.questionPrefix)}${q.explanation ?? ''}`,
+          templatePPr: null,
+          templateRPr: null,
+          fontSizeHundredths: Math.round(answerFontPt * 100),
+          fallbackColorHex: fallbackTextColor,
+          overrideColorHex: customStyle?.optionColorHex ?? customStyle?.textColorHex,
+          overrideFontFamily: customStyle?.fontFamily,
+          lineSpacingPct: 115,
+        });
+        injected.txBody.appendChild(pEl);
+      });
+    }
+
+    zip.file(
+      `ppt/slides/slide${answerSlideNum}.xml`,
+      serializer.serializeToString(answerDoc),
+    );
+    if (cleanSlideRelsXml) {
+      zip.file(
+        `ppt/slides/_rels/slide${answerSlideNum}.xml.rels`,
+        cleanSlideRelsXml,
+      );
+    }
+    onProgress?.(answerSlideNum, totalGeneratedSlides);
   }
 
   // Update ppt/_rels/presentation.xml.rels
@@ -1135,7 +1217,7 @@ export async function generatePptxFromUploadedTemplate(params: {
   }
 
   const newSlideRIds: string[] = [];
-  for (let i = 1; i <= questions.length; i++) {
+  for (let i = 1; i <= totalGeneratedSlides; i++) {
     const rId = `rId${maxRId + i}`;
     newSlideRIds.push(rId);
     const relEl = presRelsDoc.createElementNS(NS_REL, 'Relationship');
@@ -1187,7 +1269,7 @@ export async function generatePptxFromUploadedTemplate(params: {
         ov.remove();
       }
     }
-    for (let i = 1; i <= questions.length; i++) {
+    for (let i = 1; i <= totalGeneratedSlides; i++) {
       const ov = ctDoc.createElementNS(NS_CT, 'Override');
       ov.setAttribute('PartName', `/ppt/slides/slide${i}.xml`);
       ov.setAttribute(
