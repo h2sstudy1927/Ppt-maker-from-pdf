@@ -332,7 +332,9 @@ export type SlideQualityIssueCategory =
   | 'missing-image'
   | 'overlap'
   | 'empty-slide'
-  | 'numbering';
+  | 'numbering'
+  | 'contrast'
+  | 'duplicate';
 
 export interface SlideQualityIssue {
   id: string;
@@ -341,6 +343,36 @@ export interface SlideQualityIssue {
   severity: 'error' | 'warning';
   category: SlideQualityIssueCategory;
   message: string;
+}
+
+export interface PptValidationFlaggedItem {
+  id: string;
+  questionNumber: number;
+  slideIndex: number;
+  slideLabel: string;
+  stemPreview: string;
+  severity: 'error' | 'warning';
+  reasons: string[];
+}
+
+export interface PptValidationReport {
+  totalQuestions: number;
+  completeQuestions: number;
+  reviewRequiredCount: number;
+  duplicateQuestions: number;
+  expectedQuestionSlides: number;
+  auxiliarySlides: number;
+  totalExpectedSlides: number;
+  missingOptionsCount: number;
+  overflowCount: number;
+  contrastIssuesCount: number;
+  sequenceIssuesCount: number;
+  effectiveBgHex: string;
+  effectiveTextHex: string;
+  effectiveOptionHex: string;
+  contrastRatio: number;
+  flaggedItems: PptValidationFlaggedItem[];
+  allIssues: SlideQualityIssue[];
 }
 
 export interface PptCommandResponse {

@@ -50,6 +50,8 @@ interface RawQuestionBuilder {
   hasExplicitNumber: boolean;
   stemLines: string[];
   options: string[];
+  lastOptionIdx: number | null;
+  inOptionE?: boolean;
   optionE?: string;
   explanation?: string;
   numericalAnswer?: string;
@@ -79,12 +81,18 @@ const SECTION_BREAK_REGEX =
 const PAGE_ARTIFACT_REGEX =
   /^(?:page\s+\d+(?:\s*(?:of|\/)\s*\d+)?|-+\s*page\s+\d+\s*-+|\d{1,3})$/i;
 
-// Matches: "1. Text", "1) Text", "(1) Text", "Q.1 Text", "Q1. Text", "Question 12: Text"
+// Matches: "1. Text", "1) Text", "(1) Text", "1: Text", "1 - Text",
+// "Q.1 Text", "Q1. Text", "Q-1 Text", "Ques 1: Text", "Question No. 1 Text"
 const QUESTION_START_REGEX =
-  /^(?:(?:Question|Ques\.?|Q\.?)\s*(\d{1,3})\s*[\.\):\-]?\s+|(?:\((\d{1,3})\)|(\d{1,3})[\.\)])\s+)(.+)$/i;
+  /^(?:(?:Question\s*(?:No\.?)?|Ques\.?|Q\.?)\s*[-:]?\s*(\d{1,3})\s*[\.\):\-]?\s+|(?:\((\d{1,3})\)|(\d{1,3})\s*(?:[\.\):]|-\s+))\s*)(.+)$/i;
 
-// Matches: "(A) ...", "(a) ...", "A. ...", "A) ...", "a) ..."
-const OPTION_LINE_REGEX = /^(?:\(([A-E])\)|([A-E])[\.\)])\s*(.*)$/i;
+// Matches standalone question number header line whose stem starts on the next line (e.g., "Q.1", "Question 12:", "1.")
+const STANDALONE_QUESTION_NUMBER_REGEX =
+  /^(?:(?:Question\s*(?:No\.?)?|Ques\.?|Q\.?)\s*[-:]?\s*(\d{1,3})\s*[\.\):\-]?|\((\d{1,3})\)|(\d{1,3})[\.\)])$/i;
+
+// Matches: "(A) ...", "(a) ...", "[A] ...", "A. ...", "A) ...", "a) ...", "Option A: ..."
+const OPTION_LINE_REGEX =
+  /^(?:\(([A-E])\)|\[([A-E])\]|([A-E])[\.\)]|Option\s*\(?([A-E])\)?\s*[:.\-\)]?)\s*[:\-]?\s*(.*)$/i;
 
 const EXPLANATION_REGEX =
   /^(?:Ans(?:wer)?|Explanation|Solution|Hint|Key)\s*[:.-]\s*(.+)$/i;
@@ -147,8 +155,10 @@ function cleanLineByOptions(line: string, options: ExtractionOptions): string {
 }
 
 /**
- * Splits lines containing multiple inline options like "(A) 15 m   (B) 21 m"
- * while keeping table rows (starting with "|") intact.
+ * Splits lines containing multiple inline options like:
+ * - "(A) 15 m   (B) 21 m   (C) 28 m   (D) 35 m"
+ * - "1. Find the value of x: (A) 2 (B) 4 (C) 6 (D) 8"
+ * while keeping math expressions (e.g., f(a) + g(b)) and pipe tables intact.
  */
 function expandTaggedLines(
   pageTexts: string[],
@@ -175,22 +185,42 @@ function expandTaggedLines(
         continue;
       }
 
-      // Split inline options like "(A) 15 m  (B) 21 m" or "A. 15 m  B. 21 m"
-      // Only split when the line already looks like it begins with an option or contains multiple option markers
-      const hasOptionStart = /^(?:\([A-D]\)|[A-D][\.\)])\s+/i.test(cleaned);
-      const hasInlineMultiOpt = /\s+(?:\([B-E]\)|[B-E][\.\)])\s+/i.test(cleaned);
+      // Case 1: Line begins with an option label and contains additional inline options
+      const hasOptionStart =
+        /^(?:\([A-D]\)|\[[A-D]\]|[A-D][\.\)]|Option\s*\(?[A-D]\)?)\s+/i.test(
+          cleaned,
+        );
+      const hasInlineMultiOpt =
+        /\s+(?:\([B-E]\)|\[[B-E]\]|[B-E][\.\)])\s+/i.test(cleaned);
 
       if (hasOptionStart && hasInlineMultiOpt) {
         const parts = cleaned
-          .split(/(?=\s+(?:\([B-E]\)|[B-E][\.\)])\s+)/i)
+          .split(/(?=\s+(?:\([B-E]\)|\[[B-E]\]|[B-E][\.\)])\s+)/i)
           .map((s) => s.trim())
           .filter(Boolean);
         for (const part of parts) {
           expanded.push({ text: part, pageNumber });
         }
-      } else {
-        expanded.push({ text: cleaned, pageNumber });
+        continue;
       }
+
+      // Case 2: Stem + inline options on the exact same line (requires both (A) and (B) markers!)
+      const hasInlineAB =
+        /\s+(?:\([Aa]\)|\[[Aa]\]|[Aa][\.\)])\s+\S+.*\s+(?:\([Bb]\)|\[[Bb]\]|[Bb][\.\)])\s+\S+/.test(
+          cleaned,
+        );
+      if (hasInlineAB) {
+        const parts = cleaned
+          .split(/(?=\s+(?:\([A-E]\)|\[[A-E]\]|[A-E][\.\)])\s+)/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const part of parts) {
+          expanded.push({ text: part, pageNumber });
+        }
+        continue;
+      }
+
+      expanded.push({ text: cleaned, pageNumber });
     }
   }
 
@@ -583,8 +613,8 @@ export function parseQuestionsFromPages(
     current = null;
   };
 
-  for (const tagged of taggedLines) {
-    const { text: line, pageNumber } = tagged;
+  for (let lineIdx = 0; lineIdx < taggedLines.length; lineIdx++) {
+    const { text: line, pageNumber } = taggedLines[lineIdx];
 
     // Clear active passage on explicit section boundary
     if (SECTION_BREAK_REGEX.test(line)) {
@@ -613,66 +643,80 @@ export function parseQuestionsFromPages(
       }
     }
 
-    // Detect potential question start
+    // Detect potential question start (either inline "1. Stem..." or standalone "Q.1" / "1.")
     const qMatch = line.match(QUESTION_START_REGEX);
-    if (qMatch) {
-      const hasExplicitQPrefix = Boolean(qMatch[1]);
-      const numStr = qMatch[1] || qMatch[2] || qMatch[3];
-      const qNum = parseInt(numStr, 10);
-      const restText = (qMatch[4] ?? '').trim();
+    const standaloneMatch = !qMatch
+      ? line.match(STANDALONE_QUESTION_NUMBER_REGEX)
+      : null;
 
-      // Guard against splitting numbered sub-statements or match rows into fake questions
-      if (
-        current &&
-        looksLikeSubStatement(current, qNum, line, hasExplicitQPrefix)
-      ) {
-        current.stemLines.push(line);
-        current.rawLines.push(line);
-        current.sourceEndPage = Math.max(current.sourceEndPage, pageNumber);
+    if (qMatch || standaloneMatch) {
+      const hasExplicitQPrefix = Boolean(
+        qMatch ? qMatch[1] : standaloneMatch?.[1],
+      );
+      const numStr = qMatch
+        ? qMatch[1] || qMatch[2] || qMatch[3]
+        : standaloneMatch![1] || standaloneMatch![2] || standaloneMatch![3];
+      const qNum = parseInt(numStr, 10);
+      const restText = qMatch ? (qMatch[4] ?? '').trim() : '';
+
+      // Avoid misreading standalone years or huge numbers (e.g., "2024.") as question numbers
+      const isValidQuestionNum = qNum >= 1 && qNum <= 500;
+      if (isValidQuestionNum) {
+        // Guard against splitting numbered sub-statements or match rows into fake questions
+        if (
+          current &&
+          looksLikeSubStatement(current, qNum, line, hasExplicitQPrefix)
+        ) {
+          current.stemLines.push(line);
+          current.rawLines.push(line);
+          current.sourceEndPage = Math.max(current.sourceEndPage, pageNumber);
+          continue;
+        }
+
+        commitCurrent();
+        if (activePassage) {
+          activePassage.collecting = false;
+        }
+
+        // Bind shared passage only when question falls within its range (or range is open)
+        let boundPassage: Pick<
+          RawQuestionBuilder,
+          'passageId' | 'passageTitle' | 'passageText'
+        > = {};
+        if (
+          options.detectPassages &&
+          activePassage &&
+          activePassage.lines.length > 0
+        ) {
+          const matchesRange =
+            !activePassage.targetNumbers || activePassage.targetNumbers.has(qNum);
+          if (matchesRange) {
+            boundPassage = {
+              passageId: activePassage.id,
+              passageTitle: activePassage.title,
+              passageText: activePassage.lines.join(' ').trim(),
+            };
+          } else {
+            // Question is outside the passage's explicit range -> detach
+            activePassage = null;
+          }
+        }
+
+        current = {
+          number: qNum,
+          hasExplicitNumber: true,
+          stemLines: restText ? [restText] : [],
+          options: [],
+          lastOptionIdx: null,
+          inOptionE: false,
+          sourcePage: pageNumber,
+          sourceEndPage: pageNumber,
+          rawLines: [line],
+          tableRows: [],
+          ...boundPassage,
+        };
         continue;
       }
-
-      commitCurrent();
-      if (activePassage) {
-        activePassage.collecting = false;
-      }
-
-      // Bind shared passage only when question falls within its range (or range is open)
-      let boundPassage: Pick<
-        RawQuestionBuilder,
-        'passageId' | 'passageTitle' | 'passageText'
-      > = {};
-      if (
-        options.detectPassages &&
-        activePassage &&
-        activePassage.lines.length > 0
-      ) {
-        const matchesRange =
-          !activePassage.targetNumbers || activePassage.targetNumbers.has(qNum);
-        if (matchesRange) {
-          boundPassage = {
-            passageId: activePassage.id,
-            passageTitle: activePassage.title,
-            passageText: activePassage.lines.join(' ').trim(),
-          };
-        } else {
-          // Question is outside the passage's explicit range -> detach
-          activePassage = null;
-        }
-      }
-
-      current = {
-        number: qNum,
-        hasExplicitNumber: true,
-        stemLines: [restText],
-        options: [],
-        sourcePage: pageNumber,
-        sourceEndPage: pageNumber,
-        rawLines: [line],
-        tableRows: [],
-        ...boundPassage,
-      };
-      continue;
     }
 
     // Collecting shared passage body before its first question
@@ -696,14 +740,45 @@ export function parseQuestionsFromPages(
     // Option line (A)-(E)
     const optMatch = line.match(OPTION_LINE_REGEX);
     if (optMatch && current) {
-      const optLetter = (optMatch[1] || optMatch[2]).toUpperCase();
-      const val = (optMatch[3] ?? '').trim();
+      const optLetter = (
+        optMatch[1] ||
+        optMatch[2] ||
+        optMatch[3] ||
+        optMatch[4]
+      ).toUpperCase();
+      const val = (optMatch[5] ?? '').trim();
+
       if (optLetter === 'E') {
         current.optionE = val;
+        current.inOptionE = true;
+        current.lastOptionIdx = null;
       } else {
         const optIdx = ['A', 'B', 'C', 'D'].indexOf(optLetter);
         if (optIdx >= 0) {
+          // Guard against stealing the next question's options when a question is missing (D)
+          // and a new (A) arrives after options were already populated
+          const alreadyHasOptionA = Boolean(current.options[0]?.trim());
+          const filledOptCount = current.options.filter((o) =>
+            Boolean(o?.trim()),
+          ).length;
+          if (optIdx === 0 && alreadyHasOptionA && filledOptCount >= 2) {
+            commitCurrent();
+            current = {
+              number: questions.length + 1,
+              hasExplicitNumber: false,
+              stemLines: ['[Missing question stem — verify source]'],
+              options: [],
+              lastOptionIdx: null,
+              inOptionE: false,
+              sourcePage: pageNumber,
+              sourceEndPage: pageNumber,
+              rawLines: [line],
+              tableRows: [],
+            };
+          }
           current.options[optIdx] = val;
+          current.lastOptionIdx = optIdx;
+          current.inOptionE = false;
         }
       }
       current.rawLines.push(line);
@@ -716,7 +791,11 @@ export function parseQuestionsFromPages(
       const cells = line
         .split('|')
         .map((c) => c.trim())
-        .filter((_, idx, arr) => !(idx === 0 && arr[idx] === '') && !(idx === arr.length - 1 && arr[idx] === ''));
+        .filter(
+          (_, idx, arr) =>
+            !(idx === 0 && arr[idx] === '') &&
+            !(idx === arr.length - 1 && arr[idx] === ''),
+        );
       if (cells.length > 0 && !cells.every((c) => /^[-:]+$/.test(c))) {
         current.tableRows.push(cells);
       }
@@ -726,17 +805,47 @@ export function parseQuestionsFromPages(
       continue;
     }
 
-    // Continuation line (handles both same-page wrapping and cross-page continuation)
+    // Continuation line (handles multi-line stems, cross-page wrapping, and unnumbered next-question boundary)
     if (current) {
+      const filledOptCount = current.options.filter((o) =>
+        Boolean(o?.trim()),
+      ).length;
+      const nextLine = taggedLines[lineIdx + 1]?.text ?? '';
+      const nextIsOptionA =
+        /^(?:\([Aa]\)|\[[Aa]\]|[Aa][\.\)]|Option\s*\(?[Aa]\)?)\s+/i.test(
+          nextLine,
+        );
+
+      // If current question ALREADY has options and the NEXT line is a fresh "(A)",
+      // this line is the unnumbered stem of the NEXT question — NEVER append it to the previous question's last option
+      if (filledOptCount >= 2 && nextIsOptionA && !current.explanation) {
+        commitCurrent();
+        current = {
+          number: questions.length + 1,
+          hasExplicitNumber: false,
+          stemLines: [line],
+          options: [],
+          lastOptionIdx: null,
+          inOptionE: false,
+          sourcePage: pageNumber,
+          sourceEndPage: pageNumber,
+          rawLines: [line],
+          tableRows: [],
+        };
+        continue;
+      }
+
       current.rawLines.push(line);
       current.sourceEndPage = Math.max(current.sourceEndPage, pageNumber);
       if (current.explanation) {
         current.explanation = `${current.explanation} ${line}`.trim();
-      } else if (current.options.length === 0) {
+      } else if (current.lastOptionIdx === null && !current.inOptionE) {
         current.stemLines.push(line);
-      } else {
-        const lastIdx = current.options.length - 1;
-        current.options[lastIdx] = `${current.options[lastIdx] ?? ''} ${line}`.trim();
+      } else if (current.inOptionE) {
+        current.optionE = `${current.optionE ?? ''} ${line}`.trim();
+      } else if (current.lastOptionIdx !== null) {
+        const idx = current.lastOptionIdx;
+        current.options[idx] = `${current.options[idx] ?? ''} ${line}`.trim();
       }
     }
   }
@@ -747,10 +856,140 @@ export function parseQuestionsFromPages(
     return analyzeQuestionQuality(questions);
   }
 
-  // Fallback when text exists but lacks clear question numbering (never invent options!)
+  // Smart Option-Anchor Fallback:
+  // If questions lacked explicit numeric prefixes (e.g., no "1.", "Q1") but DO have (A)-(D) options,
+  // group each stem + its attached (A)-(D) options into ONE complete question!
+  // NEVER split (A), (B), (C), (D) into independent questions/slides!
+  const hasAnyOptionMarkers = taggedLines.some((l) =>
+    OPTION_LINE_REGEX.test(l.text),
+  );
+  if (hasAnyOptionMarkers) {
+    let fallbackCurrent: RawQuestionBuilder | null = null;
+    const commitFallback = () => {
+      if (!fallbackCurrent) return;
+      const stemText = fallbackCurrent.stemLines.join(' ').trim();
+      if (!stemText && fallbackCurrent.options.every((o) => !o?.trim())) {
+        fallbackCurrent = null;
+        return;
+      }
+      current = fallbackCurrent;
+      commitCurrent();
+      fallbackCurrent = null;
+    };
+
+    for (let i = 0; i < taggedLines.length; i++) {
+      const { text: line, pageNumber } = taggedLines[i];
+      const optMatch = line.match(OPTION_LINE_REGEX);
+      if (optMatch) {
+        const optLetter = (
+          optMatch[1] ||
+          optMatch[2] ||
+          optMatch[3] ||
+          optMatch[4]
+        ).toUpperCase();
+        const val = (optMatch[5] ?? '').trim();
+        if (!fallbackCurrent) {
+          fallbackCurrent = {
+            number: questions.length + 1,
+            hasExplicitNumber: false,
+            stemLines: ['[Unnumbered question — verify stem]'],
+            options: [],
+            lastOptionIdx: null,
+            inOptionE: false,
+            sourcePage: pageNumber,
+            sourceEndPage: pageNumber,
+            rawLines: [line],
+            tableRows: [],
+          };
+        }
+        if (optLetter === 'E') {
+          fallbackCurrent.optionE = val;
+          fallbackCurrent.inOptionE = true;
+          fallbackCurrent.lastOptionIdx = null;
+        } else {
+          const optIdx = ['A', 'B', 'C', 'D'].indexOf(optLetter);
+          if (optIdx >= 0) {
+            if (
+              optIdx === 0 &&
+              Boolean(fallbackCurrent.options[0]?.trim()) &&
+              fallbackCurrent.options.filter((o) => Boolean(o?.trim())).length >=
+                2
+            ) {
+              commitFallback();
+              fallbackCurrent = {
+                number: questions.length + 1,
+                hasExplicitNumber: false,
+                stemLines: ['[Unnumbered question — verify stem]'],
+                options: [],
+                lastOptionIdx: null,
+                inOptionE: false,
+                sourcePage: pageNumber,
+                sourceEndPage: pageNumber,
+                rawLines: [line],
+                tableRows: [],
+              };
+            }
+            fallbackCurrent.options[optIdx] = val;
+            fallbackCurrent.lastOptionIdx = optIdx;
+            fallbackCurrent.inOptionE = false;
+          }
+        }
+        fallbackCurrent.rawLines.push(line);
+        fallbackCurrent.sourceEndPage = Math.max(
+          fallbackCurrent.sourceEndPage,
+          pageNumber,
+        );
+      } else {
+        const hasFilledOptions = Boolean(
+          fallbackCurrent &&
+            fallbackCurrent.options.filter((o) => Boolean(o?.trim())).length >= 2,
+        );
+        if (hasFilledOptions) {
+          commitFallback();
+        }
+        if (!fallbackCurrent) {
+          fallbackCurrent = {
+            number: questions.length + 1,
+            hasExplicitNumber: false,
+            stemLines: [line],
+            options: [],
+            lastOptionIdx: null,
+            inOptionE: false,
+            sourcePage: pageNumber,
+            sourceEndPage: pageNumber,
+            rawLines: [line],
+            tableRows: [],
+          };
+        } else if (fallbackCurrent.lastOptionIdx === null) {
+          fallbackCurrent.stemLines.push(line);
+          fallbackCurrent.rawLines.push(line);
+          fallbackCurrent.sourceEndPage = Math.max(
+            fallbackCurrent.sourceEndPage,
+            pageNumber,
+          );
+        } else {
+          const idx = fallbackCurrent.lastOptionIdx;
+          fallbackCurrent.options[idx] =
+            `${fallbackCurrent.options[idx] ?? ''} ${line}`.trim();
+          fallbackCurrent.rawLines.push(line);
+          fallbackCurrent.sourceEndPage = Math.max(
+            fallbackCurrent.sourceEndPage,
+            pageNumber,
+          );
+        }
+      }
+    }
+    commitFallback();
+
+    if (questions.length > 0) {
+      return analyzeQuestionQuality(questions);
+    }
+  }
+
+  // Last-resort fallback when text exists with neither question numbers nor option labels
   const fallbackBlocks = taggedLines
-    .filter((l) => l.text.length > 18)
-    .slice(0, 20);
+    .filter((l) => l.text.length > 18 && !OPTION_LINE_REGEX.test(l.text))
+    .slice(0, 50);
 
   if (fallbackBlocks.length === 0) {
     return analyzeQuestionQuality([

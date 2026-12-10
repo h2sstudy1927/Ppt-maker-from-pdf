@@ -36,16 +36,20 @@ import { buildApiUrl, hasBackendApi } from '../utils/apiConfig';
 import { renderScriptedText } from '../utils/mathText';
 import { parseLocalSlideCommand } from '../utils/localSlideCommandParser';
 import {
+  buildPreGenerationValidationReport,
   buildQuestionSlideLines,
   buildSlideDeckPlan,
   computeIntelligentTextFit,
   DEFAULT_BULK_CONFIG,
+  DEFAULT_LINE_SPACING_PCT,
   DEFAULT_OPTION_FONT_PT,
+  DEFAULT_PARAGRAPH_SPACING_PT,
   DEFAULT_QUESTION_FONT_PT,
   getPresetPlacementBox,
-  runSlideQualityChecks,
+  resolveSafeTextColorHex,
   type SlideLineSpec,
 } from '../utils/slideDeckEngine';
+import { PptValidationModal } from './PptValidationModal';
 import {
   applyCommandToEditorState,
   formatScopeLabel,
@@ -158,15 +162,9 @@ const QC_CATEGORY_LABELS: Record<SlideQualityIssueCategory, string> = {
   overlap: 'Overlap',
   'empty-slide': 'Empty Slide',
   numbering: 'Numbering',
+  contrast: 'Text Contrast',
+  duplicate: 'Duplicates',
 };
-
-function isLightColorHex(hex?: string): boolean {
-  if (!hex || !/^#[0-9A-Fa-f]{6}$/.test(hex)) return false;
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.6;
-}
 
 function loadJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -266,6 +264,9 @@ export function PptInserterView({
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
   const [genProgress, setGenProgress] = useState(0);
   const [genStatusLabel, setGenStatusLabel] = useState('');
+  const [pendingExportMode, setPendingExportMode] = useState<
+    null | 'download' | 'generate' | 'drive'
+  >(null);
 
   // Persist saved commands & recent history to localStorage
   useEffect(() => {
@@ -547,8 +548,10 @@ export function PptInserterView({
     activeCustomStyle.questionFontSizePt ?? displayState.fontSizePt;
   const effectiveOptionPt =
     activeCustomStyle.optionFontSizePt ?? displayState.optionFontSizePt;
-  const lineSpacingPct = activeCustomStyle.lineSpacingPct ?? 125;
-  const paragraphSpacingPt = activeCustomStyle.paragraphSpacingPt ?? 6;
+  const lineSpacingPct =
+    activeCustomStyle.lineSpacingPct ?? DEFAULT_LINE_SPACING_PCT;
+  const paragraphSpacingPt =
+    activeCustomStyle.paragraphSpacingPt ?? DEFAULT_PARAGRAPH_SPACING_PT;
   const optionSpacingPt = activeCustomStyle.optionSpacingPt;
   const marginLeftPt = activeCustomStyle.marginLeftPt ?? 8;
   const marginRightPt = activeCustomStyle.marginRightPt ?? 8;
@@ -790,10 +793,40 @@ export function PptInserterView({
     slideHeightPt,
   ]);
 
-  // Pre-export Slide Quality Check across the ENTIRE deck plan
-  const qualityIssues = useMemo(
+  const slideBgHex = template.isUploadedMaster
+    ? selectedSlideMeta?.bgColorHex ?? '#000000'
+    : activePlacementMode === 'right-half' || activePlacementMode === 'left-half'
+      ? '#000000'
+      : theme === 'dark'
+        ? '#0B0F1A'
+        : '#FFFFFF';
+
+  const hasFullBleedImageBg = Boolean(
+    template.isUploadedMaster &&
+      (selectedSlideMeta?.images ?? []).some(
+        (img) => img.isBackground || (img.wPct >= 85 && img.hPct >= 85),
+      ),
+  );
+
+  const defaultBoardTextColor = resolveSafeTextColorHex({
+    bgHex: slideBgHex,
+    templateSampleHex: template.isUploadedMaster
+      ? selectedTextBox?.colorHex
+      : undefined,
+    hasFullBleedImageBg,
+  });
+
+  const stemTextColor = activeCustomStyle.textColorHex || defaultBoardTextColor;
+  const optionTextColor =
+    activeCustomStyle.optionColorHex ||
+    activeCustomStyle.textColorHex ||
+    defaultBoardTextColor;
+
+  // Comprehensive Pre-Generation Validation Report across the ENTIRE deck plan
+  const validationReport = useMemo(
     () =>
-      runSlideQualityChecks({
+      buildPreGenerationValidationReport({
+        questions: rangedQuestions,
         deckPlan,
         slideMeta: selectedSlideMeta,
         placementMode: displayState.placementMode,
@@ -807,18 +840,27 @@ export function PptInserterView({
           displayState.customStyle.optionFontSizePt ??
           displayState.optionFontSizePt,
         autoFit: displayState.autoFit,
+        effectiveBgHex: slideBgHex,
+        effectiveTextHex: stemTextColor,
+        effectiveOptionHex: optionTextColor,
         slideWidthEmu: template.slideWidthEmu,
         slideHeightEmu: template.slideHeightEmu,
       }),
     [
+      rangedQuestions,
       deckPlan,
       selectedSlideMeta,
       displayState,
       placeholderMapping,
+      slideBgHex,
+      stemTextColor,
+      optionTextColor,
       template.slideWidthEmu,
       template.slideHeightEmu,
     ],
   );
+
+  const qualityIssues = validationReport.allIssues;
 
   const qcByCategory = useMemo(() => {
     const map = new Map<SlideQualityIssueCategory, number>();
@@ -1496,27 +1538,6 @@ export function PptInserterView({
   // True 1:1 PowerPoint canvas scaling helper (e.g. 24pt on 960pt slide width)
   const ptScale = previewWidthPx / slideWidthPt;
   const ptToPx = (pt: number) => Math.max(6, Number((pt * ptScale).toFixed(2)));
-
-  const slideBgHex = template.isUploadedMaster
-    ? selectedSlideMeta?.bgColorHex ?? '#000000'
-    : activePlacementMode === 'right-half' || activePlacementMode === 'left-half'
-      ? '#000000'
-      : theme === 'dark'
-        ? '#0B0F1A'
-        : '#FFFFFF';
-
-  const defaultBoardTextColor =
-    template.isUploadedMaster && selectedTextBox?.colorHex
-      ? selectedTextBox.colorHex
-      : isLightColorHex(slideBgHex)
-        ? '#1B1C1D'
-        : '#FFFFFF';
-
-  const stemTextColor = activeCustomStyle.textColorHex || defaultBoardTextColor;
-  const optionTextColor =
-    activeCustomStyle.optionColorHex ||
-    activeCustomStyle.textColorHex ||
-    defaultBoardTextColor;
 
   const boardFontFamily = activeCustomStyle.fontFamily
     ? `"${activeCustomStyle.fontFamily}", Arial, sans-serif`
@@ -3020,7 +3041,13 @@ export function PptInserterView({
           <section className="md:col-span-2 lg:col-span-1 bg-surface-container-lowest rounded-xl p-4 sm:p-6 border border-outline-variant/15 min-w-0">
             <button
               type="button"
-              onClick={() => void handleGenerateAndDownload(false)}
+              onClick={() => {
+                if (!activeSet || rangedQuestions.length === 0) {
+                  onToast('Please select or upload a question set first.');
+                  return;
+                }
+                setPendingExportMode('generate');
+              }}
               disabled={isGenerating}
               className="w-full min-h-[48px] py-3.5 px-5 rounded-xl bg-gradient-to-r from-primary to-primary-container text-on-primary font-label font-semibold text-sm flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60"
             >
@@ -3861,18 +3888,19 @@ export function PptInserterView({
                 )}
 
               {/* Custom Slide Numbering Overlay */}
-              {activeSlidePlan?.displaySlideNumber && (
-                <div
-                  className="absolute right-[3%] bottom-[3%] z-20 pointer-events-none select-none font-medium opacity-80"
-                  style={{
-                    fontFamily: boardFontFamily,
-                    color: stemTextColor,
-                    fontSize: `${ptToPx(11)}px`,
-                  }}
-                >
-                  {activeSlidePlan.displaySlideNumber}
-                </div>
-              )}
+              {displayState.bulkConfig.customSlideNumbering &&
+                activeSlidePlan?.displaySlideNumber && (
+                  <div
+                    className="absolute right-[3%] bottom-[3%] z-20 pointer-events-none select-none font-medium opacity-80"
+                    style={{
+                      fontFamily: boardFontFamily,
+                      color: stemTextColor,
+                      fontSize: `${ptToPx(11)}px`,
+                    }}
+                  >
+                    {activeSlidePlan.displaySlideNumber}
+                  </div>
+                )}
             </div>
 
             {/* Slide Navigation & Export Bar */}
@@ -3919,7 +3947,13 @@ export function PptInserterView({
               <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5 w-full sm:w-auto">
                 <button
                   type="button"
-                  onClick={() => void handleSaveToDrive()}
+                  onClick={() => {
+                    if (!activeSet || rangedQuestions.length === 0) {
+                      onToast('Please select or upload a question set first.');
+                      return;
+                    }
+                    setPendingExportMode('drive');
+                  }}
                   disabled={isGenerating}
                   className="min-h-[44px] px-4 py-2.5 rounded-xl bg-surface-container-high hover:bg-surface-variant text-primary font-label font-semibold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60 whitespace-nowrap"
                 >
@@ -3930,7 +3964,13 @@ export function PptInserterView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleGenerateAndDownload(true)}
+                  onClick={() => {
+                    if (!activeSet || rangedQuestions.length === 0) {
+                      onToast('Please select or upload a question set first.');
+                      return;
+                    }
+                    setPendingExportMode('download');
+                  }}
                   disabled={isGenerating}
                   className="min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-primary to-primary-container text-on-primary font-label font-semibold text-sm flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60 whitespace-nowrap"
                 >
@@ -3944,6 +3984,40 @@ export function PptInserterView({
           </div>
         </div>
       </div>
+
+      {/* Pre-Generation Validation Report Modal */}
+      <PptValidationModal
+        open={pendingExportMode !== null}
+        actionMode={pendingExportMode ?? 'download'}
+        deckFileName={`${(activeSet?.sourceFileName || activeSet?.name || 'Alexandria_Deck').replace(/\.[^.]+$/, '')}_Slides_Q${safeFrom}-${safeTo}.pptx`}
+        templateFileName={template.fileName}
+        isUploadedMaster={Boolean(template.isUploadedMaster)}
+        report={validationReport}
+        isGenerating={isGenerating}
+        onClose={() => setPendingExportMode(null)}
+        onJumpToSlide={(slideIdx) => {
+          setCurrentSlide(slideIdx);
+          setPendingExportMode(null);
+        }}
+        onFixContrastToWhite={() => {
+          updateCustomStyle({
+            textColorHex: '#FFFFFF',
+            optionColorHex: '#FFFFFF',
+          });
+          onToast('Updated question & option text colour to White (#FFFFFF).');
+        }}
+        onConfirmExport={() => {
+          const mode = pendingExportMode;
+          setPendingExportMode(null);
+          if (mode === 'drive') {
+            void handleSaveToDrive();
+          } else if (mode === 'generate') {
+            void handleGenerateAndDownload(false);
+          } else if (mode === 'download') {
+            void handleGenerateAndDownload(true);
+          }
+        }}
+      />
     </main>
   );
 }

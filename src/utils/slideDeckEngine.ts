@@ -4,6 +4,8 @@ import type {
   ExtractedQuestion,
   OptionLabelStyle,
   OptionLayoutMode,
+  PptValidationFlaggedItem,
+  PptValidationReport,
   SlideCustomStyle,
   SlidePlaceholderMapping,
   SlidePlanItem,
@@ -14,7 +16,64 @@ import type {
 } from '../types';
 
 export const DEFAULT_QUESTION_FONT_PT = 24;
-export const DEFAULT_OPTION_FONT_PT = 20;
+export const DEFAULT_OPTION_FONT_PT = 24;
+export const DEFAULT_LINE_SPACING_PCT = 100;
+export const DEFAULT_PARAGRAPH_SPACING_PT = 6;
+export const DEFAULT_FONT_FAMILY = 'Arial';
+
+export function normalizeHexColor(hex?: string): string | undefined {
+  if (!hex) return undefined;
+  const clean = hex.replace('#', '').trim().toUpperCase();
+  return /^[0-9A-F]{6}$/.test(clean) ? `#${clean}` : undefined;
+}
+
+export function getRelativeLuminance(hex?: string): number {
+  const norm = normalizeHexColor(hex) ?? '#000000';
+  const r = parseInt(norm.slice(1, 3), 16) / 255;
+  const g = parseInt(norm.slice(3, 5), 16) / 255;
+  const b = parseInt(norm.slice(5, 7), 16) / 255;
+  const toLinear = (c: number) =>
+    c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+export function isLightBackgroundHex(hex?: string): boolean {
+  return getRelativeLuminance(hex) > 0.45;
+}
+
+export function getContrastRatio(hexA: string, hexB: string): number {
+  const l1 = getRelativeLuminance(hexA);
+  const l2 = getRelativeLuminance(hexB);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return Number(((lighter + 0.05) / (darker + 0.05)).toFixed(2));
+}
+
+/**
+ * Guarantees readable text colour on dark/black templates (pure white #FFFFFF by default)
+ * and prevents invisible dark-on-black text unless the user explicitly requested a colour.
+ */
+export function resolveSafeTextColorHex(params: {
+  bgHex?: string;
+  explicitUserHex?: string;
+  templateSampleHex?: string;
+  hasFullBleedImageBg?: boolean;
+}): string {
+  const explicit = normalizeHexColor(params.explicitUserHex);
+  if (explicit) return explicit;
+
+  const effectiveBg =
+    params.hasFullBleedImageBg && !normalizeHexColor(params.bgHex)
+      ? '#000000'
+      : normalizeHexColor(params.bgHex) ?? '#000000';
+
+  const sample = normalizeHexColor(params.templateSampleHex);
+  if (sample && getContrastRatio(sample, effectiveBg) >= 4.5) {
+    return sample;
+  }
+
+  return isLightBackgroundHex(effectiveBg) ? '#1B1C1D' : '#FFFFFF';
+}
 
 export const DEFAULT_BULK_CONFIG: BulkGenerationConfig = {
   questionsPerSlide: 1,
@@ -562,22 +621,22 @@ export function computeIntelligentTextFit(params: {
       }
     }
 
-    // Step 2: Tighten line spacing & paragraph spacing within sensible readable bounds
-    if (needed > availH && (lineSpc > 108 || paraSpc > 2)) {
-      const targetLineSpc = Math.max(108, Math.round(lineSpc * 0.88));
+    // Step 2: Tighten paragraph spacing first (keep line spacing >= 100%)
+    if (needed > availH && (paraSpc > 2 || lineSpc > 105)) {
       const targetParaSpc = Math.min(paraSpc, 2);
+      const targetLineSpc = Math.max(100, Math.min(lineSpc, Math.round(lineSpc * 0.92)));
       if (targetLineSpc < lineSpc || targetParaSpc < paraSpc) {
         lineSpc = targetLineSpc;
         paraSpc = targetParaSpc;
-        fitNotes.push(`Tightened spacing to ${lineSpc}%`);
+        fitNotes.push(`Tightened spacing (${lineSpc}% / ${paraSpc}pt)`);
         ({ needed, availH } = measureCurrent());
       }
     }
 
-    // Step 3: Preserve readable font size — gentle reduction with strict readability floor
+    // Step 3: Gradually reduce font size 1pt at a time down to readable floor (never clip or split options!)
     if (needed > availH) {
-      const minQPt = Math.max(14, Math.round(params.baseQuestionPt * 0.72));
-      const minOPt = Math.max(12, Math.round(params.baseOptionPt * 0.72));
+      const minQPt = Math.max(14, Math.round(params.baseQuestionPt * 0.58));
+      const minOPt = Math.max(13, Math.round(params.baseOptionPt * 0.58));
       while (needed > availH && (qPt > minQPt || oPt > minOPt)) {
         if (qPt > minQPt) qPt -= 1;
         if (oPt > minOPt) oPt -= 1;
@@ -651,8 +710,9 @@ export function runSlideQualityChecks(params: {
   const issues: SlideQualityIssue[] = [];
   const slideWidthPt = slideWidthEmu ? slideWidthEmu / 12700 : 960;
   const slideHeightPt = slideHeightEmu ? slideHeightEmu / 12700 : 540;
-  const lineSpacingPct = customStyle.lineSpacingPct ?? 125;
-  const paragraphSpacingPt = customStyle.paragraphSpacingPt ?? 6;
+  const lineSpacingPct = customStyle.lineSpacingPct ?? DEFAULT_LINE_SPACING_PCT;
+  const paragraphSpacingPt =
+    customStyle.paragraphSpacingPt ?? DEFAULT_PARAGRAPH_SPACING_PT;
   const marginLeftPt = customStyle.marginLeftPt ?? 8;
   const marginRightPt = customStyle.marginRightPt ?? 8;
   const marginTopPt = customStyle.marginTopPt ?? 6;
@@ -899,4 +959,270 @@ export function runSlideQualityChecks(params: {
   }
 
   return issues;
+}
+
+function normalizeQuestionFingerprint(q: ExtractedQuestion): string {
+  const normStem = (q.stem || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  const normOpts = (q.options || [])
+    .map((o) => (o || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim())
+    .join('|');
+  return `${normStem}::${normOpts}`;
+}
+
+/**
+ * Comprehensive Pre-Generation Validation System:
+ * Validates every question group before final PPTX generation, verifying:
+ * 1. Complete question statements & attached options (A)-(D)
+ * 2. Missing options (never silently filled from next question)
+ * 3. Duplicate questions
+ * 4. Original question numbering sequence
+ * 5. Readable text colour contrast against the template background
+ * 6. Overflow detection after smart fitting
+ * 7. Exact expected question slide count (1 complete question = 1 slide when questionsPerSlide = 1)
+ */
+export function buildPreGenerationValidationReport(params: {
+  questions: ExtractedQuestion[];
+  deckPlan: SlidePlanItem[];
+  slideMeta?: TemplateSlide;
+  placementMode: TextBoxPlacementMode;
+  placeholderMapping?: SlidePlaceholderMapping;
+  optionLayout: OptionLayoutMode;
+  includePassages: boolean;
+  customStyle: SlideCustomStyle;
+  questionFontSizePt: number;
+  optionFontSizePt: number;
+  autoFit: boolean;
+  effectiveBgHex: string;
+  effectiveTextHex: string;
+  effectiveOptionHex: string;
+  slideWidthEmu?: number;
+  slideHeightEmu?: number;
+}): PptValidationReport {
+  const {
+    questions,
+    deckPlan,
+    slideMeta,
+    placementMode,
+    placeholderMapping,
+    optionLayout,
+    includePassages,
+    customStyle,
+    questionFontSizePt,
+    optionFontSizePt,
+    autoFit,
+    effectiveBgHex,
+    effectiveTextHex,
+    effectiveOptionHex,
+    slideWidthEmu,
+    slideHeightEmu,
+  } = params;
+
+  const baseIssues = runSlideQualityChecks({
+    deckPlan,
+    slideMeta,
+    placementMode,
+    placeholderMapping,
+    optionLayout,
+    includePassages,
+    customStyle,
+    questionFontSizePt,
+    optionFontSizePt,
+    autoFit,
+    slideWidthEmu,
+    slideHeightEmu,
+  });
+
+  const allIssues: SlideQualityIssue[] = [...baseIssues];
+
+  // Contrast check against template background (WCAG AA readability >= 4.5:1)
+  const bgNorm = normalizeHexColor(effectiveBgHex) ?? '#000000';
+  const textNorm = normalizeHexColor(effectiveTextHex) ?? '#FFFFFF';
+  const optNorm = normalizeHexColor(effectiveOptionHex) ?? textNorm;
+  const stemContrast = getContrastRatio(bgNorm, textNorm);
+  const optContrast = getContrastRatio(bgNorm, optNorm);
+  const contrastRatio = Math.min(stemContrast, optContrast);
+  let contrastIssuesCount = 0;
+
+  if (stemContrast < 4.5) {
+    contrastIssuesCount += 1;
+    allIssues.push({
+      id: 'val-contrast-stem',
+      slideIndex: 1,
+      slideLabel: 'All Slides · Typography',
+      severity: 'error',
+      category: 'contrast',
+      message: `Question text colour (${textNorm}) has low contrast (${stemContrast}:1) on slide background (${bgNorm}). Switch to #FFFFFF for dark slides.`,
+    });
+  }
+  if (optNorm !== textNorm && optContrast < 4.5) {
+    contrastIssuesCount += 1;
+    allIssues.push({
+      id: 'val-contrast-opt',
+      slideIndex: 1,
+      slideLabel: 'All Slides · Options',
+      severity: 'error',
+      category: 'contrast',
+      message: `Option text colour (${optNorm}) has low contrast (${optContrast}:1) on slide background (${bgNorm}).`,
+    });
+  }
+
+  // Duplicate question content check
+  const seenFingerprints = new Map<string, number>();
+  const duplicateQuestionIds = new Set<string>();
+  const slideByQuestionId = new Map<string, SlidePlanItem>();
+
+  let expectedQuestionSlides = 0;
+  let auxiliarySlides = 0;
+  for (const slide of deckPlan) {
+    if (slide.kind === 'question') {
+      expectedQuestionSlides += 1;
+      for (const q of slide.questions) {
+        slideByQuestionId.set(q.id, slide);
+      }
+    } else {
+      auxiliarySlides += 1;
+    }
+  }
+
+  for (const q of questions) {
+    const fp = normalizeQuestionFingerprint(q);
+    if (fp.length > 8) {
+      const firstNum = seenFingerprints.get(fp);
+      if (firstNum !== undefined) {
+        duplicateQuestionIds.add(q.id);
+        const slide = slideByQuestionId.get(q.id);
+        allIssues.push({
+          id: `val-dup-${q.id}`,
+          slideIndex: slide?.slideIndex ?? 1,
+          slideLabel: slide
+            ? `Slide ${slide.slideIndex} (${slide.title})`
+            : `Question ${q.number}`,
+          severity: 'warning',
+          category: 'duplicate',
+          message: `Q.${q.number} duplicates Q.${firstNum}. Review before exporting to avoid duplicate slides.`,
+        });
+      } else {
+        seenFingerprints.set(fp, q.number);
+      }
+    }
+  }
+
+  // Build per-question flagged review items
+  const flaggedByKey = new Map<string, PptValidationFlaggedItem>();
+  const addFlag = (
+    q: ExtractedQuestion,
+    slide: SlidePlanItem | undefined,
+    severity: 'error' | 'warning',
+    reason: string,
+  ) => {
+    const key = q.id;
+    const existing = flaggedByKey.get(key);
+    if (existing) {
+      if (!existing.reasons.includes(reason)) existing.reasons.push(reason);
+      if (severity === 'error') existing.severity = 'error';
+      return;
+    }
+    flaggedByKey.set(key, {
+      id: key,
+      questionNumber: q.number,
+      slideIndex: slide?.slideIndex ?? 1,
+      slideLabel: slide
+        ? `Slide ${slide.slideIndex} (${slide.title})`
+        : `Question ${q.number}`,
+      stemPreview: (q.stem || '[Empty question stem]').slice(0, 120),
+      severity,
+      reasons: [reason],
+    });
+  };
+
+  let missingOptionsCount = 0;
+  let overflowCount = 0;
+  let sequenceIssuesCount = 0;
+
+  const overflowSlides = new Set<number>();
+  const numberingSlides = new Set<number>();
+  for (const iss of allIssues) {
+    if (iss.category === 'overflow') {
+      overflowCount += 1;
+      overflowSlides.add(iss.slideIndex);
+    }
+    if (iss.category === 'numbering') {
+      sequenceIssuesCount += 1;
+      numberingSlides.add(iss.slideIndex);
+    }
+  }
+
+  for (const q of questions) {
+    const slide = slideByQuestionId.get(q.id);
+    const stemTrimmed = (q.stem || '').trim();
+    if (
+      !stemTrimmed ||
+      stemTrimmed.startsWith('[Missing question stem') ||
+      stemTrimmed.startsWith('[unreadable]')
+    ) {
+      addFlag(q, slide, 'error', 'Incomplete or unreadable question statement');
+    }
+
+    if (q.questionType !== 'numerical') {
+      const requiredCount = q.questionType === 'true-false' ? 2 : 4;
+      const missingLetters = ['A', 'B', 'C', 'D']
+        .slice(0, requiredCount)
+        .filter((_, idx) => !q.options[idx]?.trim());
+      if (missingLetters.length > 0) {
+        missingOptionsCount += 1;
+        addFlag(
+          q,
+          slide,
+          'error',
+          `Missing option${missingLetters.length > 1 ? 's' : ''} (${missingLetters.join('), (')})`,
+        );
+      }
+    }
+
+    if (duplicateQuestionIds.has(q.id)) {
+      addFlag(q, slide, 'warning', 'Duplicate question detected');
+    }
+
+    if (slide && overflowSlides.has(slide.slideIndex)) {
+      addFlag(
+        q,
+        slide,
+        'warning',
+        'Long content exceeds text box at readable floor — review fit',
+      );
+    }
+
+    if (slide && numberingSlides.has(slide.slideIndex)) {
+      addFlag(q, slide, 'warning', 'Check question numbering sequence');
+    }
+  }
+
+  const flaggedItems = Array.from(flaggedByKey.values()).sort(
+    (a, b) => a.slideIndex - b.slideIndex || a.questionNumber - b.questionNumber,
+  );
+  const reviewRequiredCount = flaggedItems.length;
+  const completeQuestions = Math.max(0, questions.length - reviewRequiredCount);
+
+  return {
+    totalQuestions: questions.length,
+    completeQuestions,
+    reviewRequiredCount,
+    duplicateQuestions: duplicateQuestionIds.size,
+    expectedQuestionSlides,
+    auxiliarySlides,
+    totalExpectedSlides: deckPlan.length,
+    missingOptionsCount,
+    overflowCount,
+    contrastIssuesCount,
+    sequenceIssuesCount,
+    effectiveBgHex: bgNorm,
+    effectiveTextHex: textNorm,
+    effectiveOptionHex: optNorm,
+    contrastRatio,
+    flaggedItems,
+    allIssues,
+  };
 }

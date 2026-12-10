@@ -34,7 +34,10 @@ import {
   buildSlideDeckPlan,
   computeIntelligentTextFit,
   DEFAULT_BULK_CONFIG,
+  DEFAULT_FONT_FAMILY,
+  DEFAULT_LINE_SPACING_PCT,
   DEFAULT_OPTION_FONT_PT,
+  DEFAULT_PARAGRAPH_SPACING_PT,
   DEFAULT_QUESTION_FONT_PT,
   getPresetPlacementBox,
   type SlideLineSpec,
@@ -297,9 +300,17 @@ function extractDocxParagraphText(p: Element): string {
   return out;
 }
 
+const DOCX_OPT_CELL_REGEX =
+  /^(?:\([A-E]\)|\[[A-E]\]|[A-E][\.\)]|Option\s*\(?[A-E]\)?)\s*[:\-]?\s*\S*/i;
+const DOCX_QNUM_CELL_REGEX =
+  /^(?:(?:Question\s*(?:No\.?)?|Ques\.?|Q\.?)\s*[-:]?\s*\d{1,3}\s*[\.\):\-]?|\(\d{1,3}\)|\d{1,3}[\.\):])$/i;
+
 /**
- * Extracts a Word <w:tbl> table into pipe-delimited rows ("| col1 | col2 |")
- * so mathematical tables and Match-the-Following matrices remain verbatim and structured.
+ * Extracts a Word <w:tbl> table.
+ * - If a row is a layout table holding options (e.g. "(A) 12" | "(B) 24") or a
+ *   2-column question-number layout ("1." | "Stem text"), emit normal lines so
+ *   options stay attached to their question instead of being buried in stem tables.
+ * - Otherwise preserve real data/match tables as pipe-delimited rows ("| col1 | col2 |").
  */
 function extractDocxTableLines(tbl: Element): string[] {
   const lines: string[] = [];
@@ -315,15 +326,120 @@ function extractDocxTableLines(tbl: Element): string[] {
         .replace(/\|/g, '/')
         .trim();
     });
-    if (cellValues.some(Boolean)) {
-      lines.push(`| ${cellValues.join(' | ')} |`);
+    const nonEmpty = cellValues.filter(Boolean);
+    if (nonEmpty.length === 0) continue;
+
+    // Layout table row containing options like "(A) ..." | "(B) ..."
+    if (nonEmpty.every((v) => DOCX_OPT_CELL_REGEX.test(v))) {
+      for (const optCell of nonEmpty) {
+        lines.push(optCell);
+      }
+      continue;
     }
+
+    // 2-column layout table row with question number in col 1 and stem in col 2
+    if (
+      nonEmpty.length === 2 &&
+      DOCX_QNUM_CELL_REGEX.test(nonEmpty[0]) &&
+      !DOCX_OPT_CELL_REGEX.test(nonEmpty[1])
+    ) {
+      lines.push(`${nonEmpty[0]} ${nonEmpty[1]}`);
+      continue;
+    }
+
+    lines.push(`| ${cellValues.join(' | ')} |`);
   }
   return lines;
 }
 
+interface DocxNumLevelInfo {
+  numFmt: string;
+  lvlText: string;
+  start: number;
+}
+
+/**
+ * Reads word/numbering.xml inside a .docx archive so Word auto-numbered lists
+ * distinguish numeric questions (decimal) from lettered options (upperLetter/lowerLetter)
+ * and bullets — preventing Word options from being misnumbered as "1.", "2.", "3.", "4."!
+ */
+async function parseDocxNumberingLookup(
+  zip: JSZip,
+  parser: DOMParser,
+): Promise<(numId: string, ilvl: string) => DocxNumLevelInfo | null> {
+  const numXml = await zip.file('word/numbering.xml')?.async('string');
+  if (!numXml) return () => null;
+
+  const numDoc = parser.parseFromString(numXml, 'application/xml');
+  const abstractMap = new Map<string, Map<string, DocxNumLevelInfo>>();
+
+  for (const abs of Array.from(numDoc.getElementsByTagNameNS('*', 'abstractNum'))) {
+    const absId =
+      abs.getAttribute('w:abstractNumId') ?? abs.getAttribute('abstractNumId');
+    if (!absId) continue;
+    const lvlMap = new Map<string, DocxNumLevelInfo>();
+    for (const lvl of Array.from(abs.children).filter((c) => c.localName === 'lvl')) {
+      const ilvl = lvl.getAttribute('w:ilvl') ?? lvl.getAttribute('ilvl') ?? '0';
+      const fmtEl = Array.from(lvl.children).find((c) => c.localName === 'numFmt');
+      const txtEl = Array.from(lvl.children).find((c) => c.localName === 'lvlText');
+      const startEl = Array.from(lvl.children).find((c) => c.localName === 'start');
+      const numFmt = fmtEl?.getAttribute('w:val') ?? fmtEl?.getAttribute('val') ?? '';
+      const lvlText = txtEl?.getAttribute('w:val') ?? txtEl?.getAttribute('val') ?? '';
+      const startRaw = Number(
+        startEl?.getAttribute('w:val') ?? startEl?.getAttribute('val') ?? '1',
+      );
+      lvlMap.set(ilvl, {
+        numFmt,
+        lvlText,
+        start: Number.isFinite(startRaw) && startRaw >= 1 ? startRaw : 1,
+      });
+    }
+    abstractMap.set(absId, lvlMap);
+  }
+
+  const numToAbstract = new Map<
+    string,
+    { absId: string; startOverrides: Map<string, number> }
+  >();
+  for (const numEl of Array.from(numDoc.getElementsByTagNameNS('*', 'num'))) {
+    const numId = numEl.getAttribute('w:numId') ?? numEl.getAttribute('numId');
+    if (!numId) continue;
+    const absRef = Array.from(numEl.children).find(
+      (c) => c.localName === 'abstractNumId',
+    );
+    const absId =
+      absRef?.getAttribute('w:val') ?? absRef?.getAttribute('val') ?? '';
+    const startOverrides = new Map<string, number>();
+    for (const ov of Array.from(numEl.children).filter(
+      (c) => c.localName === 'lvlOverride',
+    )) {
+      const ilvl = ov.getAttribute('w:ilvl') ?? ov.getAttribute('ilvl') ?? '0';
+      const so = Array.from(ov.children).find(
+        (c) => c.localName === 'startOverride',
+      );
+      const val = Number(so?.getAttribute('w:val') ?? so?.getAttribute('val'));
+      if (Number.isFinite(val) && val >= 1) {
+        startOverrides.set(ilvl, val);
+      }
+    }
+    numToAbstract.set(numId, { absId, startOverrides });
+  }
+
+  return (numId: string, ilvl: string): DocxNumLevelInfo | null => {
+    const entry = numToAbstract.get(numId);
+    if (!entry) return null;
+    const base = abstractMap.get(entry.absId)?.get(ilvl);
+    if (!base) return null;
+    const startOverride = entry.startOverrides.get(ilvl);
+    return {
+      ...base,
+      start: startOverride ?? base.start,
+    };
+  };
+}
+
 const QUICK_Q_DETECT_REGEX =
-  /^(?:(?:Question|Ques\.?|Q\.?)\s*\d{1,3}\s*[\.\):\-]?\s+|(?:\(\d{1,3}\)|\d{1,3}[\.\)])\s+).+/i;
+  /^(?:(?:Question\s*(?:No\.?)?|Ques\.?|Q\.?)\s*[-:]?\s*\d{1,3}\s*[\.\):\-]?\s+|(?:\(\d{1,3}\)|\d{1,3}[\.\):])\s+).+/i;
 
 function estimateQuestionsInLines(lines: string[]): number {
   let count = 0;
@@ -568,9 +684,20 @@ export async function parseUploadedQuestionFile(
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(docXml, 'application/xml');
         const body = xmlDoc.getElementsByTagNameNS('*', 'body')[0] ?? xmlDoc;
+        const lookupNumLevel = await parseDocxNumberingLookup(zip, parser);
 
         const listCounters = new Map<string, number>();
+        const activeLetterKeys = new Set<string>();
         const extractedLines: string[] = [];
+
+        const hasExistingQuestionPrefix = (s: string) =>
+          /^(?:(?:Question\s*(?:No\.?)?|Ques\.?|Q\.?)\s*[-:]?\s*\d{1,3}\b|\(\d{1,3}\)\s|\d{1,3}\s*[\.\):]\s)/i.test(
+            s,
+          );
+        const hasExistingOptionPrefix = (s: string) =>
+          /^(?:\([A-E]\)|\[[A-E]\]|[A-E][\.\):]\s|Option\s*\(?[A-E]\)?\b)/i.test(
+            s,
+          );
 
         // Walk direct body children in exact document order so paragraphs AND tables stay interleaved
         const bodyChildren = Array.from(body.children);
@@ -604,24 +731,63 @@ export async function parseUploadedQuestionFile(
                 '1';
 
               if (numId !== '0') {
+                const levelInfo = lookupNumLevel(numId, ilvl);
+                const numFmt = (levelInfo?.numFmt ?? '').toLowerCase();
                 const key = `${numId}:${ilvl}`;
-                const nextVal = (listCounters.get(key) ?? 0) + 1;
-                listCounters.set(key, nextVal);
 
-                if (ilvl === '0') {
-                  listCounters.set(`${numId}:1`, 0);
+                // Never overwrite an explicit question or option prefix already present in text
+                if (
+                  !hasExistingQuestionPrefix(text) &&
+                  !hasExistingOptionPrefix(text)
+                ) {
                   if (
-                    !/^(?:Q\.?\s*)?\d+[\.\)]/.test(text) &&
-                    !/^\([A-E]\)/i.test(text)
+                    numFmt === 'upperletter' ||
+                    numFmt === 'lowerletter' ||
+                    (!numFmt && ilvl === '1')
                   ) {
+                    // Word lettered option list -> ALWAYS emit (A)-(E), NEVER "1.", "2.", "3.", "4."!
+                    const prev = listCounters.get(key) ?? 0;
+                    const nextVal = prev + 1;
+                    listCounters.set(key, nextVal);
+                    activeLetterKeys.add(key);
+                    if (nextVal >= 1 && nextVal <= 5) {
+                      const letter = ['A', 'B', 'C', 'D', 'E'][nextVal - 1];
+                      text = `(${letter}) ${text}`;
+                    }
+                  } else if (numFmt === 'bullet' || numFmt === 'none') {
+                    // Bulleted continuation/note inside a question — do NOT turn into a numbered question
+                  } else if (
+                    (numFmt === 'lowerroman' || numFmt === 'upperroman') &&
+                    ilvl !== '0'
+                  ) {
+                    const prev = listCounters.get(key) ?? 0;
+                    const nextVal = prev + 1;
+                    listCounters.set(key, nextVal);
+                    const romans = ['i', 'ii', 'iii', 'iv', 'v', 'vi'];
+                    const sym = romans[nextVal - 1] ?? String(nextVal);
+                    text = `(${sym}) ${text}`;
+                  } else if (ilvl === '0' || numFmt === 'decimal') {
+                    const prev = listCounters.get(key);
+                    const nextVal =
+                      prev === undefined ? (levelInfo?.start ?? 1) : prev + 1;
+                    listCounters.set(key, nextVal);
+                    // Reset ALL lettered option counters (including separate Word numIds) when a new question starts!
+                    listCounters.set(`${numId}:1`, 0);
+                    for (const lKey of activeLetterKeys) {
+                      listCounters.set(lKey, 0);
+                    }
                     text = `${nextVal}. ${text}`;
                   }
-                } else if (ilvl === '1' && nextVal >= 1 && nextVal <= 5) {
-                  const letter = ['A', 'B', 'C', 'D', 'E'][nextVal - 1];
-                  if (!/^(?:\([A-E]\)|[A-E][\.\)])/i.test(text)) {
-                    text = `(${letter}) ${text}`;
+                } else if (hasExistingQuestionPrefix(text)) {
+                  // Explicit question text in paragraph -> reset lettered option counters too
+                  for (const lKey of activeLetterKeys) {
+                    listCounters.set(lKey, 0);
                   }
                 }
+              }
+            } else if (hasExistingQuestionPrefix(text)) {
+              for (const lKey of activeLetterKeys) {
+                listCounters.set(lKey, 0);
               }
             }
 
@@ -879,15 +1045,17 @@ export async function buildPptxBlob(params: {
     const baseOptionPt =
       slideStyle.optionFontSizePt ??
       params.optionFontSizePt ??
-      Math.max(12, Math.min(baseQuestionPt, DEFAULT_OPTION_FONT_PT));
-    const baseLineSpacingPct = slideStyle.lineSpacingPct ?? 125;
-    const baseParagraphSpacingPt = slideStyle.paragraphSpacingPt ?? 6;
+      DEFAULT_OPTION_FONT_PT;
+    const baseLineSpacingPct =
+      slideStyle.lineSpacingPct ?? DEFAULT_LINE_SPACING_PCT;
+    const baseParagraphSpacingPt =
+      slideStyle.paragraphSpacingPt ?? DEFAULT_PARAGRAPH_SPACING_PT;
     const marginLeftPt = slideStyle.marginLeftPt ?? 8;
     const marginRightPt = slideStyle.marginRightPt ?? 8;
     const marginTopPt = slideStyle.marginTopPt ?? 6;
     const marginBottomPt = slideStyle.marginBottomPt ?? 6;
     const valign = slideStyle.verticalAlign ?? 'top';
-    const fontFace = slideStyle.fontFamily || 'Arial';
+    const fontFace = slideStyle.fontFamily || DEFAULT_FONT_FAMILY;
     const textHex = (slideStyle.textColorHex ?? defaultTextHex)
       .replace('#', '')
       .toUpperCase();
@@ -1019,11 +1187,7 @@ export async function buildPptxBlob(params: {
     const bgHex =
       isRightHalf || isLeftHalf ? '000000' : params.darkTheme ? '10131F' : 'FFFFFF';
     const defaultTextHex =
-      isRightHalf || isLeftHalf
-        ? 'FFFFFF'
-        : params.darkTheme
-          ? 'E0E1F3'
-          : '1B1C1D';
+      isRightHalf || isLeftHalf || params.darkTheme ? 'FFFFFF' : '1B1C1D';
     const mutedHex =
       params.darkTheme || isRightHalf || isLeftHalf ? 'C6C5D5' : '434653';
     const accentHex =
@@ -1097,7 +1261,7 @@ export async function buildPptxBlob(params: {
       );
     }
 
-    if (planItem.displaySlideNumber) {
+    if (effectiveBulk.customSlideNumbering && planItem.displaySlideNumber) {
       slide.addText(planItem.displaySlideNumber, {
         x: 8.1,
         y: 5.18,
@@ -1106,7 +1270,7 @@ export async function buildPptxBlob(params: {
         fontSize: 11,
         align: 'right',
         color: mutedHex,
-        fontFace: slideStyle.fontFamily || 'Arial',
+        fontFace: slideStyle.fontFamily || DEFAULT_FONT_FAMILY,
       });
     }
 

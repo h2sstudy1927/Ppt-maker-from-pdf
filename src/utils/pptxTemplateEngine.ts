@@ -23,11 +23,16 @@ import {
   buildSlideDeckPlan,
   computeIntelligentTextFit,
   DEFAULT_BULK_CONFIG,
+  DEFAULT_FONT_FAMILY,
+  DEFAULT_LINE_SPACING_PCT,
   DEFAULT_OPTION_FONT_PT,
+  DEFAULT_PARAGRAPH_SPACING_PT,
   DEFAULT_QUESTION_FONT_PT,
   formatOptionTag,
   formatQuestionPrefix,
   getPresetPlacementBox,
+  isLightBackgroundHex,
+  resolveSafeTextColorHex,
   type SlideLineSpec,
 } from './slideDeckEngine';
 import { resolveEffectiveSlideConfig } from './slideCommandEngine';
@@ -117,31 +122,113 @@ async function getMediaDataUrl(
   return url;
 }
 
-function extractColorHex(el: Element | null): string | undefined {
+async function parseThemeColorMap(zip: JSZip): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const themeEntry = Object.keys(zip.files).find((k) =>
+    /^ppt\/theme\/theme\d*\.xml$/i.test(k),
+  );
+  if (!themeEntry) return map;
+  const themeXml = await zip.file(themeEntry)?.async('string');
+  if (!themeXml) return map;
+
+  const doc = new DOMParser().parseFromString(themeXml, 'application/xml');
+  const clrScheme = findFirstByLocalName(doc, 'clrScheme');
+  if (!clrScheme) return map;
+
+  for (const child of Array.from(clrScheme.children)) {
+    const key = child.localName;
+    const srgb = findFirstByLocalName(child, 'srgbClr');
+    const sys = findFirstByLocalName(child, 'sysClr');
+    const val =
+      srgb?.getAttribute('val') ??
+      sys?.getAttribute('lastClr') ??
+      undefined;
+    if (val && /^[0-9A-Fa-f]{6}$/.test(val)) {
+      map.set(key, `#${val.toUpperCase()}`);
+    }
+  }
+  return map;
+}
+
+function extractColorHex(
+  el: Element | null,
+  themeColors?: Map<string, string>,
+): string | undefined {
   if (!el) return undefined;
   const srgb = findFirstByLocalName(el, 'srgbClr');
   if (srgb) {
     const val = srgb.getAttribute('val');
-    if (val && /^[0-9A-Fa-f]{6}$/.test(val)) return `#${val}`;
+    if (val && /^[0-9A-Fa-f]{6}$/.test(val)) return `#${val.toUpperCase()}`;
   }
   const scheme = findFirstByLocalName(el, 'schemeClr');
   if (scheme) {
     const val = scheme.getAttribute('val');
-    if (val === 'bg1' || val === 'lt1') return '#ffffff';
+    if (val && themeColors) {
+      const mappedKey =
+        val === 'bg1'
+          ? 'lt1'
+          : val === 'tx1'
+            ? 'dk1'
+            : val === 'bg2'
+              ? 'lt2'
+              : val === 'tx2'
+                ? 'dk2'
+                : val;
+      const fromTheme = themeColors.get(mappedKey) ?? themeColors.get(val);
+      if (fromTheme) return fromTheme;
+    }
+    if (val === 'bg1' || val === 'lt1') return '#FFFFFF';
     if (val === 'tx1' || val === 'dk1') return '#111111';
-    if (val === 'bg2' || val === 'lt2') return '#f5f5f5';
+    if (val === 'bg2' || val === 'lt2') return '#F5F5F5';
     if (val === 'tx2' || val === 'dk2') return '#222222';
   }
   return undefined;
 }
 
-function extractBgHexFromDoc(doc: Document): string | undefined {
+function extractBgHexFromDoc(
+  doc: Document,
+  themeColors?: Map<string, string>,
+): string | undefined {
   const bg = findFirstByLocalName(doc, 'bg');
   if (!bg) return undefined;
+  // If background uses an image fill (<a:blipFill>), solid color is not authoritative
+  if (findFirstByLocalName(bg, 'blipFill')) return undefined;
   const solidFill = findFirstByLocalName(bg, 'solidFill');
-  if (solidFill) return extractColorHex(solidFill);
+  if (solidFill) return extractColorHex(solidFill, themeColors);
+  const gradFill = findFirstByLocalName(bg, 'gradFill');
+  if (gradFill) {
+    const firstStop = findFirstByLocalName(gradFill, 'gs');
+    const c = extractColorHex(firstStop, themeColors);
+    if (c) return c;
+  }
   const bgRef = findFirstByLocalName(bg, 'bgRef');
-  if (bgRef) return extractColorHex(bgRef);
+  if (bgRef) return extractColorHex(bgRef, themeColors);
+  return undefined;
+}
+
+/**
+ * Checks if a slide has a full-bleed background rectangle shape (common in custom coaching/dark templates
+ * where a black rectangle is placed behind text instead of using <p:bg>).
+ */
+function extractFullBleedShapeBgHex(
+  doc: Document,
+  slideW: number,
+  slideH: number,
+  themeColors?: Map<string, string>,
+): string | undefined {
+  for (const sp of findAllByLocalName(doc, 'sp')) {
+    const xfrm = findFirstByLocalName(sp, 'xfrm');
+    if (!xfrm) continue;
+    const ext = findFirstByLocalName(xfrm, 'ext');
+    const cx = Number(ext?.getAttribute('cx') ?? 0);
+    const cy = Number(ext?.getAttribute('cy') ?? 0);
+    if (cx >= slideW * 0.85 && cy >= slideH * 0.85) {
+      const spPr = findFirstByLocalName(sp, 'spPr');
+      const solidFill = spPr ? findFirstByLocalName(spPr, 'solidFill') : null;
+      const hex = extractColorHex(solidFill, themeColors);
+      if (hex) return hex;
+    }
+  }
   return undefined;
 }
 
@@ -642,6 +729,7 @@ export async function inspectUploadedPptxTemplate(
     orderedSlidePaths.push(...fallbackPaths);
   }
 
+  const themeColors = await parseThemeColorMap(zip);
   const mediaCache = new Map<string, string>();
   const slides: TemplateSlide[] = [];
 
@@ -655,7 +743,10 @@ export async function inspectUploadedPptxTemplate(
     const slideRelsPath = `ppt/slides/_rels/${fileName}.rels`;
     const slideRels = await parseRelsMap(zip, slideRelsPath);
 
-    let bgColorHex = extractBgHexFromDoc(slideDoc);
+    const slideOwnSolidBg =
+      extractBgHexFromDoc(slideDoc, themeColors) ??
+      extractFullBleedShapeBgHex(slideDoc, slideW, slideH, themeColors);
+    let masterOrLayoutBg: string | undefined;
     const images: TemplateSlideImage[] = [];
     const elements: TemplateSlideElement[] = [];
 
@@ -689,7 +780,16 @@ export async function inspectUploadedPptxTemplate(
                   zip,
                   `ppt/slideMasters/_rels/${masterFile}.rels`,
                 );
-                if (!bgColorHex) bgColorHex = extractBgHexFromDoc(masterDoc);
+                if (!masterOrLayoutBg) {
+                  masterOrLayoutBg =
+                    extractBgHexFromDoc(masterDoc, themeColors) ??
+                    extractFullBleedShapeBgHex(
+                      masterDoc,
+                      slideW,
+                      slideH,
+                      themeColors,
+                    );
+                }
                 images.push(
                   ...(await extractImagesFromPart({
                     zip,
@@ -707,7 +807,10 @@ export async function inspectUploadedPptxTemplate(
             }
           }
 
-          if (!bgColorHex) bgColorHex = extractBgHexFromDoc(layoutDoc);
+          const layoutSolid =
+            extractBgHexFromDoc(layoutDoc, themeColors) ??
+            extractFullBleedShapeBgHex(layoutDoc, slideW, slideH, themeColors);
+          if (layoutSolid) masterOrLayoutBg = layoutSolid;
           images.push(
             ...(await extractImagesFromPart({
               zip,
@@ -750,6 +853,34 @@ export async function inspectUploadedPptxTemplate(
     const { defaultTextBoxIndex, suggestedMapping, safeContentZone } =
       buildSuggestedMapping(textBoxes, elements);
 
+    const hasFullBleedImage = images.some(
+      (img) => img.isBackground || (img.wPct >= 85 && img.hPct >= 85),
+    );
+    const defaultBoxSampleColor = textBoxes.find(
+      (tb) => tb.shapeIndex === defaultTextBoxIndex,
+    )?.colorHex;
+
+    // Resolve true effective background color:
+    // Never let default SlideMaster white (#FFFFFF) override a full-bleed dark/black background image!
+    let bgColorHex = slideOwnSolidBg;
+    if (!bgColorHex) {
+      if (hasFullBleedImage) {
+        bgColorHex =
+          defaultBoxSampleColor && !isLightBackgroundHex(defaultBoxSampleColor)
+            ? '#FFFFFF'
+            : '#000000';
+      } else if (
+        defaultBoxSampleColor &&
+        isLightBackgroundHex(defaultBoxSampleColor) &&
+        (!masterOrLayoutBg || isLightBackgroundHex(masterOrLayoutBg))
+      ) {
+        // Template placeholder explicitly uses light/white text -> slide visual canvas is dark
+        bgColorHex = '#000000';
+      } else {
+        bgColorHex = masterOrLayoutBg ?? '#000000';
+      }
+    }
+
     const previewSnippet =
       textBoxes.find((tb) => tb.shapeIndex === defaultTextBoxIndex)
         ?.sampleText || '';
@@ -765,7 +896,7 @@ export async function inspectUploadedPptxTemplate(
       label: `Slide ${i + 1} · ${shortTag}`,
       kind: textBoxes.length > 0 ? 'qa' : 'diagram',
       accentHex: '#094cb2',
-      bgColorHex: bgColorHex ?? '#000000',
+      bgColorHex,
       images,
       textBoxes,
       elements,
@@ -889,8 +1020,21 @@ function createParagraphEl(params: {
   let pPr: Element;
   if (templatePPr) {
     pPr = templatePPr.cloneNode(true) as Element;
-    for (const buTag of ['buChar', 'buAutoNum', 'buBlip']) {
-      findAllByLocalName(pPr, buTag).forEach((el) => el.remove());
+    for (const stripTag of [
+      'buChar',
+      'buAutoNum',
+      'buBlip',
+      'buNone',
+      'defRPr',
+      'spcBef',
+      'spcAft',
+      'lnSpc',
+    ]) {
+      findAllByLocalName(pPr, stripTag).forEach((el) => el.remove());
+    }
+    // Strip forced justification ('dist') or unintended alignment if no override is specified
+    if (!overrideAlign) {
+      pPr.setAttribute('algn', 'l');
     }
   } else {
     pPr = doc.createElementNS(NS_A, 'a:pPr');
@@ -911,24 +1055,28 @@ function createParagraphEl(params: {
     );
   }
 
+  // Always suppress inherited master/layout bullets so options/questions stay clean
+  pPr.setAttribute('marL', '0');
+  pPr.setAttribute('indent', '0');
+
   const targetLineSpacing =
     lineSpacingPct && lineSpacingPct >= 80 && lineSpacingPct <= 250
       ? Math.round(lineSpacingPct * 1000)
-      : !templatePPr
-        ? 120000
-        : undefined;
+      : DEFAULT_LINE_SPACING_PCT * 1000;
 
-  if (targetLineSpacing) {
-    findAllByLocalName(pPr, 'lnSpc').forEach((el) => el.remove());
-    const lnSpc = doc.createElementNS(NS_A, 'a:lnSpc');
-    const spcPct = doc.createElementNS(NS_A, 'a:spcPct');
-    spcPct.setAttribute('val', String(targetLineSpacing));
-    lnSpc.appendChild(spcPct);
-    pPr.appendChild(lnSpc);
-  }
+  const lnSpc = doc.createElementNS(NS_A, 'a:lnSpc');
+  const spcPct = doc.createElementNS(NS_A, 'a:spcPct');
+  spcPct.setAttribute('val', String(targetLineSpacing));
+  lnSpc.appendChild(spcPct);
+  pPr.appendChild(lnSpc);
+
+  const spcBef = doc.createElementNS(NS_A, 'a:spcBef');
+  const spcBefPts = doc.createElementNS(NS_A, 'a:spcPts');
+  spcBefPts.setAttribute('val', '0');
+  spcBef.appendChild(spcBefPts);
+  pPr.appendChild(spcBef);
 
   if (paragraphSpacingPt !== undefined && paragraphSpacingPt >= 0) {
-    findAllByLocalName(pPr, 'spcAft').forEach((el) => el.remove());
     const spcAft = doc.createElementNS(NS_A, 'a:spcAft');
     const spcPts = doc.createElementNS(NS_A, 'a:spcPts');
     spcPts.setAttribute('val', String(Math.round(paragraphSpacingPt * 100)));
@@ -936,59 +1084,59 @@ function createParagraphEl(params: {
     pPr.appendChild(spcAft);
   }
 
+  pPr.appendChild(doc.createElementNS(NS_A, 'a:buNone'));
   p.appendChild(pPr);
 
-  const normalizedOverrideHex = normalizeHex6(overrideColorHex);
+  // ALWAYS resolve an explicit 6-digit sRGB colour — NEVER rely on PowerPoint theme/placeholder inheritance!
+  const resolvedColorHex =
+    normalizeHex6(overrideColorHex) ??
+    normalizeHex6(fallbackColorHex) ??
+    'FFFFFF';
+  const resolvedFont = overrideFontFamily?.trim() || DEFAULT_FONT_FAMILY;
+  const isBold = Boolean(bold);
+  const isItalic = Boolean(italic);
+
+  const applyExplicitRunStyling = (targetRPr: Element) => {
+    targetRPr.setAttribute('lang', 'en-US');
+    targetRPr.setAttribute('sz', String(fontSizeHundredths));
+    targetRPr.setAttribute('b', isBold ? '1' : '0');
+    targetRPr.setAttribute('i', isItalic ? '1' : '0');
+    targetRPr.setAttribute('dirty', '0');
+
+    // Remove ALL inherited or conflicting fills before inserting explicit sRGB solidFill
+    for (const fillTag of ['solidFill', 'noFill', 'gradFill', 'pattFill']) {
+      findAllByLocalName(targetRPr, fillTag).forEach((el) => el.remove());
+    }
+    const solidFill = doc.createElementNS(NS_A, 'a:solidFill');
+    const srgbClr = doc.createElementNS(NS_A, 'a:srgbClr');
+    srgbClr.setAttribute('val', resolvedColorHex);
+    solidFill.appendChild(srgbClr);
+    targetRPr.insertBefore(solidFill, targetRPr.firstChild);
+
+    // Explicitly set Latin, East Asian, and Complex Script font family so Arial/chosen font renders reliably
+    for (const fontTag of ['latin', 'ea', 'cs']) {
+      findAllByLocalName(targetRPr, fontTag).forEach((el) => el.remove());
+    }
+    const latin = doc.createElementNS(NS_A, 'a:latin');
+    latin.setAttribute('typeface', resolvedFont);
+    const ea = doc.createElementNS(NS_A, 'a:ea');
+    ea.setAttribute('typeface', resolvedFont);
+    const cs = doc.createElementNS(NS_A, 'a:cs');
+    cs.setAttribute('typeface', resolvedFont);
+    targetRPr.appendChild(latin);
+    targetRPr.appendChild(ea);
+    targetRPr.appendChild(cs);
+  };
+
   const segments = splitScriptSegments(text);
 
   for (const seg of segments) {
     const r = doc.createElementNS(NS_A, 'a:r');
-    let rPr: Element;
-    if (templateRPr) {
-      rPr = templateRPr.cloneNode(true) as Element;
-      rPr.setAttribute('sz', String(fontSizeHundredths));
-      if (bold !== undefined) {
-        rPr.setAttribute('b', bold ? '1' : '0');
-      }
-      if (italic !== undefined) {
-        rPr.setAttribute('i', italic ? '1' : '0');
-      }
-      if (normalizedOverrideHex) {
-        findAllByLocalName(rPr, 'solidFill').forEach((el) => el.remove());
-        const solidFill = doc.createElementNS(NS_A, 'a:solidFill');
-        const srgbClr = doc.createElementNS(NS_A, 'a:srgbClr');
-        srgbClr.setAttribute('val', normalizedOverrideHex);
-        solidFill.appendChild(srgbClr);
-        rPr.insertBefore(solidFill, rPr.firstChild);
-      }
-      if (overrideFontFamily) {
-        findAllByLocalName(rPr, 'latin').forEach((el) => el.remove());
-        const latin = doc.createElementNS(NS_A, 'a:latin');
-        latin.setAttribute('typeface', overrideFontFamily);
-        rPr.appendChild(latin);
-      }
-    } else {
-      rPr = doc.createElementNS(NS_A, 'a:rPr');
-      rPr.setAttribute('lang', 'en-US');
-      rPr.setAttribute('sz', String(fontSizeHundredths));
-      rPr.setAttribute('dirty', '0');
-      if (bold) rPr.setAttribute('b', '1');
-      if (italic) rPr.setAttribute('i', '1');
+    const rPr: Element = templateRPr
+      ? (templateRPr.cloneNode(true) as Element)
+      : doc.createElementNS(NS_A, 'a:rPr');
 
-      const solidFill = doc.createElementNS(NS_A, 'a:solidFill');
-      const srgbClr = doc.createElementNS(NS_A, 'a:srgbClr');
-      srgbClr.setAttribute(
-        'val',
-        normalizedOverrideHex ??
-          fallbackColorHex.replace('#', '').toUpperCase(),
-      );
-      solidFill.appendChild(srgbClr);
-      rPr.appendChild(solidFill);
-
-      const latin = doc.createElementNS(NS_A, 'a:latin');
-      latin.setAttribute('typeface', overrideFontFamily || 'Arial');
-      rPr.appendChild(latin);
-    }
+    applyExplicitRunStyling(rPr);
 
     if (seg.mode === 'sup') {
       rPr.setAttribute('baseline', '30000');
@@ -1005,6 +1153,11 @@ function createParagraphEl(params: {
     r.appendChild(t);
     p.appendChild(r);
   }
+
+  // Explicitly set <a:endParaRPr> so editing inside PowerPoint preserves exact white/configured colour & Arial font
+  const endParaRPr = doc.createElementNS(NS_A, 'a:endParaRPr');
+  applyExplicitRunStyling(endParaRPr);
+  p.appendChild(endParaRPr);
 
   return p;
 }
@@ -1125,15 +1278,6 @@ function appendSlideNumberBox(params: {
   });
   injected.txBody.appendChild(pEl);
   spTree.appendChild(injected.sp);
-}
-
-function isLightHex(hex?: string): boolean {
-  if (!hex || !/^#[0-9A-Fa-f]{6}$/.test(hex)) return false;
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return lum > 0.6;
 }
 
 function writeLinesIntoTextBody(params: {
@@ -1322,10 +1466,11 @@ export async function generatePptxFromUploadedTemplate(params: {
   const effectiveOptionPt =
     customStyle?.optionFontSizePt ??
     optionFontSizePt ??
-    Math.max(12, effectiveQuestionPt - 4) ??
     DEFAULT_OPTION_FONT_PT;
-  const baseLineSpacingPct = customStyle?.lineSpacingPct ?? 125;
-  const baseParagraphSpacingPt = customStyle?.paragraphSpacingPt ?? 6;
+  const baseLineSpacingPct =
+    customStyle?.lineSpacingPct ?? DEFAULT_LINE_SPACING_PCT;
+  const baseParagraphSpacingPt =
+    customStyle?.paragraphSpacingPt ?? DEFAULT_PARAGRAPH_SPACING_PT;
   const marginLeftPt = customStyle?.marginLeftPt ?? 8;
   const marginRightPt = customStyle?.marginRightPt ?? 8;
   const marginTopPt = customStyle?.marginTopPt ?? 6;
@@ -1360,9 +1505,14 @@ export async function generatePptxFromUploadedTemplate(params: {
   const serializer = new XMLSerializer();
   const parser = new DOMParser();
 
-  const fallbackTextColor = isLightHex(slideMeta?.bgColorHex)
-    ? '1B1C1D'
-    : 'FFFFFF';
+  const hasFullBleedImageBg = (slideMeta?.images ?? []).some(
+    (img) => img.isBackground || (img.wPct >= 85 && img.hPct >= 85),
+  );
+  const safeDefaultHex = resolveSafeTextColorHex({
+    bgHex: slideMeta?.bgColorHex,
+    hasFullBleedImageBg,
+  });
+  const fallbackTextColor = safeDefaultHex.replace('#', '').toUpperCase();
 
   const mappedQuestionIdx =
     placeholderMapping?.questionBoxIndex ?? targetTextBoxIndex;
@@ -1646,13 +1796,25 @@ export async function generatePptxFromUploadedTemplate(params: {
           slideHeightPt,
         });
 
+        // Clamp injected text box strictly within slide boundaries so content never overflows off-slide
+        const clampedXPct = Math.max(1, Math.min(92, fit.fittedBox.xPct));
+        const clampedYPct = Math.max(1, Math.min(92, fit.fittedBox.yPct));
+        const clampedWPct = Math.max(
+          10,
+          Math.min(100 - clampedXPct - 1, fit.fittedBox.wPct),
+        );
+        const clampedHPct = Math.max(
+          10,
+          Math.min(100 - clampedYPct - 1, fit.fittedBox.hPct),
+        );
+
         const injected = buildInjectedTextBoxShape({
           doc: slideDoc,
           shapeId: getMaxShapeId(slideDoc) + 1,
-          xEmu: (fit.fittedBox.xPct / 100) * slideW,
-          yEmu: (fit.fittedBox.yPct / 100) * slideH,
-          cxEmu: (fit.fittedBox.wPct / 100) * slideW,
-          cyEmu: (fit.fittedBox.hPct / 100) * slideH,
+          xEmu: (clampedXPct / 100) * slideW,
+          yEmu: (clampedYPct / 100) * slideH,
+          cxEmu: (clampedWPct / 100) * slideW,
+          cyEmu: (clampedHPct / 100) * slideH,
           autoFit,
           customStyle: slideStyle,
         });
