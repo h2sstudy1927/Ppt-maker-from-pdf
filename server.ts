@@ -883,6 +883,11 @@ CRITICAL RULES:
     }
   });
 
+  // Return clean JSON 404 for any unmatched /api route so static middleware never intercepts it
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
   // ── Vite Dev Middleware / Static Production Assets ──────────────────────────
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

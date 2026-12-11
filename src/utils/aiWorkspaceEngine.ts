@@ -263,6 +263,13 @@ class StaticHostApiUnavailableError extends Error {
   }
 }
 
+function isStaticHostApiUnavailable(err: unknown): boolean {
+  return (
+    err instanceof StaticHostApiUnavailableError ||
+    (err instanceof Error && err.name === 'StaticHostApiUnavailableError')
+  );
+}
+
 function resolveWorkspaceApiUrl(endpoint: string): string {
   const configuredBase = (
     (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -271,6 +278,46 @@ function resolveWorkspaceApiUrl(endpoint: string): string {
     .trim()
     .replace(/\/+$/, '');
   return configuredBase ? `${configuredBase}${endpoint}` : endpoint;
+}
+
+// Cached one-time GET /api/health probe so static hosts (GitHub Pages, static previews)
+// never even issue a POST /api/* request that would return HTTP 405 Method Not Allowed.
+let cachedBackendAvailable: boolean | null = null;
+let backendProbePromise: Promise<boolean> | null = null;
+
+async function isWorkspaceBackendAvailable(signal?: AbortSignal): Promise<boolean> {
+  if (cachedBackendAvailable !== null) {
+    return cachedBackendAvailable;
+  }
+  if (!backendProbePromise) {
+    backendProbePromise = (async () => {
+      try {
+        const healthUrl = resolveWorkspaceApiUrl('/api/health');
+        const res = await fetch(healthUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+        });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (!res.ok || !ct.includes('application/json')) {
+          cachedBackendAvailable = false;
+          return false;
+        }
+        const data = (await res.json().catch(() => null)) as { status?: string } | null;
+        cachedBackendAvailable = Boolean(data && data.status === 'ok');
+        return cachedBackendAvailable;
+      } catch {
+        cachedBackendAvailable = false;
+        return false;
+      } finally {
+        backendProbePromise = null;
+      }
+    })();
+  }
+  if (signal?.aborted) {
+    throw new DOMException('Task cancelled by user.', 'AbortError');
+  }
+  return backendProbePromise;
 }
 
 async function runBrowserTesseractOcr(imageDataUrl: string): Promise<string> {
@@ -288,6 +335,11 @@ async function postWorkspaceJson<T>(
   payload: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  const hasBackend = await isWorkspaceBackendAvailable(signal);
+  if (!hasBackend) {
+    throw new StaticHostApiUnavailableError(endpoint, 405);
+  }
+
   const url = resolveWorkspaceApiUrl(endpoint);
   let res: Response;
   try {
@@ -301,6 +353,7 @@ async function postWorkspaceJson<T>(
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
     }
+    cachedBackendAvailable = false;
     throw new StaticHostApiUnavailableError(endpoint, 0);
   }
 
@@ -314,6 +367,7 @@ async function postWorkspaceJson<T>(
     (res.status === 404 && !isJson) ||
     (res.ok && contentType.includes('text/html'))
   ) {
+    cachedBackendAvailable = false;
     throw new StaticHostApiUnavailableError(endpoint, res.status);
   }
 
@@ -506,7 +560,7 @@ export async function parseWorkspaceFile(
       }),
     );
   } catch (err) {
-    if (err instanceof StaticHostApiUnavailableError && imageDataUrl) {
+    if (isStaticHostApiUnavailable(err) && imageDataUrl) {
       rawText = await runBrowserTesseractOcr(imageDataUrl);
       if (rawText.length >= 25) {
         parsedQuestions = analyzeQuestionQuality(
@@ -594,7 +648,7 @@ export async function analyzeWorkspaceFilesWithGemini(
 
     return data.analyses ?? [];
   } catch (err) {
-    if (err instanceof StaticHostApiUnavailableError) {
+    if (isStaticHostApiUnavailable(err)) {
       return analyzeWorkspaceFilesLocally(files);
     }
     throw err;
@@ -648,7 +702,7 @@ export async function planWorkspaceTaskWithGemini(params: {
 
     return data.plan;
   } catch (err) {
-    if (err instanceof StaticHostApiUnavailableError) {
+    if (isStaticHostApiUnavailable(err)) {
       return planWorkspaceTaskLocally({
         instruction: params.instruction,
         files: params.files,
@@ -1023,7 +1077,7 @@ export async function executeWorkspaceTaskPlan(params: {
               });
             });
           } catch (ocrErr) {
-            if (ocrErr instanceof StaticHostApiUnavailableError) {
+            if (isStaticHostApiUnavailable(ocrErr)) {
               const ocrText = await runBrowserTesseractOcr(dataUrl);
               if (ocrText.length >= 25) {
                 const pageQs = parseQuestionsFromRawText(ocrText, sf.name, {
@@ -1105,7 +1159,7 @@ export async function executeWorkspaceTaskPlan(params: {
             }),
           );
         } catch (extractErr) {
-          if (!(extractErr instanceof StaticHostApiUnavailableError)) {
+          if (!isStaticHostApiUnavailable(extractErr)) {
             throw extractErr;
           }
         }
@@ -1189,7 +1243,7 @@ export async function executeWorkspaceTaskPlan(params: {
         );
         classifications = res.classifications ?? [];
       } catch (classifyErr) {
-        if (classifyErr instanceof StaticHostApiUnavailableError) {
+        if (isStaticHostApiUnavailable(classifyErr)) {
           classifications = classifyQuestionsLocally(batch, targetSubjects);
         } else {
           throw classifyErr;
