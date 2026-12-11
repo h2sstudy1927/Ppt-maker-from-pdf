@@ -94,7 +94,21 @@ export function WorkspacePreviewModal({
       explicitUserHex: cfg?.optionColorHex ?? cfg?.textColorHex,
       hasFullBleedImageBg: hasFullBleedImg,
     });
-    const box = getPresetPlacementBox(cfg?.placementMode ?? 'right-half');
+    const qBoxIdx = tplSlide?.suggestedMapping?.questionBoxIndex;
+    const detectedQuestionBox =
+      cfg?.placementMode === 'template' &&
+      typeof qBoxIdx === 'number' &&
+      qBoxIdx >= 0
+        ? tplSlide?.textBoxes?.[qBoxIdx]
+        : undefined;
+    const box = detectedQuestionBox
+      ? {
+          xPct: detectedQuestionBox.xPct,
+          yPct: detectedQuestionBox.yPct,
+          wPct: detectedQuestionBox.wPct,
+          hPct: detectedQuestionBox.hPct,
+        }
+      : getPresetPlacementBox(cfg?.placementMode ?? 'right-half');
     const { combined } =
       activeSlidePlan.kind === 'question'
         ? buildQuestionSlideLines({

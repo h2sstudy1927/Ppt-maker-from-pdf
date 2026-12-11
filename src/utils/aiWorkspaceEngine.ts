@@ -39,6 +39,7 @@ import {
   parseUploadedPptxTemplate,
   parseUploadedQuestionFile,
 } from './documentEngine';
+import { parseLocalSlideCommand } from './localSlideCommandParser';
 import {
   buildPreGenerationValidationReport,
   buildSlideDeckPlan,
@@ -1198,7 +1199,49 @@ export async function executeWorkspaceTaskPlan(params: {
   workingQuestions = analyzeQuestionQuality(workingQuestions);
 
   // ── Phase 5: Merge PPTX Formatting State ────────────────────────────────────
-  const incomingPptx = plan.operations.pptxFormatting ?? {};
+  // Supplement Gemini's pptxFormatting with deterministic parsing of explicit
+  // formatting directives in the user's instruction (e.g., "font to 26", "two columns",
+  // "yellow options") so optional schema fields are never silently dropped.
+  const localCmd = parseLocalSlideCommand(instruction, {
+    currentSlideIndex: params.activePptxConfig.selectedSlideIdx || 1,
+  });
+  const localPatch = localCmd.settingsPatch ?? {};
+  const localStyle = localPatch.customStyle ?? {};
+  const incomingPptx = {
+    ...(localPatch.placementMode ? { placementMode: localPatch.placementMode } : {}),
+    ...(localPatch.optionLayout ? { optionLayout: localPatch.optionLayout } : {}),
+    ...(localStyle.fontFamily ? { fontFamily: localStyle.fontFamily } : {}),
+    ...(typeof localStyle.questionFontSizePt === 'number'
+      ? { questionFontSizePt: localStyle.questionFontSizePt }
+      : typeof localPatch.fontSizePt === 'number'
+        ? { questionFontSizePt: localPatch.fontSizePt }
+        : {}),
+    ...(typeof localStyle.optionFontSizePt === 'number'
+      ? { optionFontSizePt: localStyle.optionFontSizePt }
+      : typeof localPatch.optionFontSizePt === 'number'
+        ? { optionFontSizePt: localPatch.optionFontSizePt }
+        : {}),
+    ...(localStyle.textColorHex ? { textColorHex: localStyle.textColorHex } : {}),
+    ...(localStyle.optionColorHex ? { optionColorHex: localStyle.optionColorHex } : {}),
+    ...(typeof localStyle.boldStem === 'boolean' ? { boldStem: localStyle.boldStem } : {}),
+    ...(typeof localStyle.boldOptions === 'boolean'
+      ? { boldOptions: localStyle.boldOptions }
+      : {}),
+    ...(typeof localStyle.italicStem === 'boolean'
+      ? { italicStem: localStyle.italicStem }
+      : {}),
+    ...(localStyle.align ? { align: localStyle.align } : {}),
+    ...(typeof localStyle.lineSpacingPct === 'number'
+      ? { lineSpacingPct: localStyle.lineSpacingPct }
+      : {}),
+    ...(typeof localStyle.paragraphSpacingPt === 'number'
+      ? { paragraphSpacingPt: localStyle.paragraphSpacingPt }
+      : {}),
+    ...(localStyle.questionHeading
+      ? { questionHeading: localStyle.questionHeading }
+      : {}),
+    ...(plan.operations.pptxFormatting ?? {}),
+  };
   const nextPptxConfig: WorkspacePptxConfig = {
     ...params.activePptxConfig,
     ...(incomingPptx.placementMode ? { placementMode: incomingPptx.placementMode } : {}),
@@ -1230,8 +1273,19 @@ export async function executeWorkspaceTaskPlan(params: {
       ? { italicStem: incomingPptx.italicStem }
       : {}),
     ...(incomingPptx.align ? { align: incomingPptx.align } : {}),
-    ...(typeof incomingPptx.lineSpacingPct === 'number'
-      ? { lineSpacingPct: incomingPptx.lineSpacingPct }
+    ...(typeof incomingPptx.lineSpacingPct === 'number' &&
+    incomingPptx.lineSpacingPct > 0
+      ? {
+          lineSpacingPct: Math.min(
+            250,
+            Math.max(
+              80,
+              incomingPptx.lineSpacingPct <= 4
+                ? Math.round(incomingPptx.lineSpacingPct * 100)
+                : Math.round(incomingPptx.lineSpacingPct),
+            ),
+          ),
+        }
       : {}),
     ...(typeof incomingPptx.paragraphSpacingPt === 'number'
       ? { paragraphSpacingPt: incomingPptx.paragraphSpacingPt }

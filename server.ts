@@ -559,6 +559,17 @@ CRITICAL RULES:
               }
             }
           }
+          if (typeof fmt.lineSpacingPct === 'number' && fmt.lineSpacingPct > 0) {
+            fmt.lineSpacingPct = Math.min(
+              250,
+              Math.max(
+                80,
+                fmt.lineSpacingPct <= 4
+                  ? Math.round(fmt.lineSpacingPct * 100)
+                  : Math.round(fmt.lineSpacingPct),
+              ),
+            );
+          }
         }
       }
 
