@@ -41,6 +41,11 @@ import {
 } from './documentEngine';
 import { parseLocalSlideCommand } from './localSlideCommandParser';
 import {
+  analyzeWorkspaceFilesLocally,
+  classifyQuestionsLocally,
+  planWorkspaceTaskLocally,
+} from './localWorkspaceFallback';
+import {
   buildPreGenerationValidationReport,
   buildSlideDeckPlan,
   DEFAULT_FONT_FAMILY,
@@ -249,17 +254,69 @@ function buildTemplateSummary(template: PptxTemplate): string {
   return `${template.slideCount} slides (${template.aspect}). ${slideDesc}`;
 }
 
+class StaticHostApiUnavailableError extends Error {
+  constructor(endpoint: string, status: number) {
+    super(
+      `Static host returned status ${status} for ${endpoint} (no Node backend mounted).`,
+    );
+    this.name = 'StaticHostApiUnavailableError';
+  }
+}
+
+function resolveWorkspaceApiUrl(endpoint: string): string {
+  const configuredBase = (
+    (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ?.VITE_API_BASE_URL || ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  return configuredBase ? `${configuredBase}${endpoint}` : endpoint;
+}
+
+async function runBrowserTesseractOcr(imageDataUrl: string): Promise<string> {
+  try {
+    const tesseract = await import('tesseract.js');
+    const result = await tesseract.recognize(imageDataUrl, 'eng');
+    return (result?.data?.text ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
 async function postWorkspaceJson<T>(
   endpoint: string,
   payload: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal,
-  });
+  const url = resolveWorkspaceApiUrl(endpoint);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new StaticHostApiUnavailableError(endpoint, 0);
+  }
+
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const isJson = contentType.includes('application/json');
+
+  // Static hosts (such as GitHub Pages / nginx) return HTTP 405 Method Not Allowed
+  // or non-JSON 404/HTML SPA fallback when no Express backend is running.
+  if (
+    res.status === 405 ||
+    (res.status === 404 && !isJson) ||
+    (res.ok && contentType.includes('text/html'))
+  ) {
+    throw new StaticHostApiUnavailableError(endpoint, res.status);
+  }
+
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
     throw new Error(
@@ -448,9 +505,27 @@ export async function parseWorkspaceFile(
         };
       }),
     );
-  } catch {
-    // Keep image uploaded and previewable even if OCR extraction needs retry later
-    rawText = '';
+  } catch (err) {
+    if (err instanceof StaticHostApiUnavailableError && imageDataUrl) {
+      rawText = await runBrowserTesseractOcr(imageDataUrl);
+      if (rawText.length >= 25) {
+        parsedQuestions = analyzeQuestionQuality(
+          parseQuestionsFromRawText(rawText, file.name, {
+            excludeHindi: false,
+            ignoreHandwritten: true,
+            preserveMath: true,
+            detectPassages: true,
+          }).map((q) => ({
+            ...q,
+            sourceFileName: file.name,
+            sourceSetName: file.name.replace(/\.[^.]+$/, ''),
+          })),
+        );
+      }
+    } else {
+      // Keep image uploaded and previewable even if OCR extraction needs retry later
+      rawText = '';
+    }
   }
 
   return {
@@ -504,19 +579,26 @@ export async function analyzeWorkspaceFilesWithGemini(
     textExcerpt: f.textExcerpt || f.rawText.slice(0, 2600),
   }));
 
-  const data = await postWorkspaceJson<{
-    analyses: Array<{
-      fileId: string;
-      detectedRole: WorkspaceFileRole;
-      summary: string;
-      detectedSubjects: string[];
-      hasHindiContent: boolean;
-      hasMathNotation: boolean;
-      isAnswerKey: boolean;
-    }>;
-  }>('/api/workspace/analyze-files', { files: manifest }, signal);
+  try {
+    const data = await postWorkspaceJson<{
+      analyses: Array<{
+        fileId: string;
+        detectedRole: WorkspaceFileRole;
+        summary: string;
+        detectedSubjects: string[];
+        hasHindiContent: boolean;
+        hasMathNotation: boolean;
+        isAnswerKey: boolean;
+      }>;
+    }>('/api/workspace/analyze-files', { files: manifest }, signal);
 
-  return data.analyses ?? [];
+    return data.analyses ?? [];
+  } catch (err) {
+    if (err instanceof StaticHostApiUnavailableError) {
+      return analyzeWorkspaceFilesLocally(files);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -547,23 +629,37 @@ export async function planWorkspaceTaskWithGemini(params: {
     textExcerpt: f.textExcerpt.slice(0, 1100),
   }));
 
-  const data = await postWorkspaceJson<{ plan: AiWorkspaceTaskPlan }>(
-    '/api/workspace/plan',
-    {
-      instruction: params.instruction,
-      files: fileManifest,
-      sessionState: {
+  try {
+    const data = await postWorkspaceJson<{ plan: AiWorkspaceTaskPlan }>(
+      '/api/workspace/plan',
+      {
+        instruction: params.instruction,
+        files: fileManifest,
+        sessionState: {
+          activeQuestionsCount: params.activeQuestionsCount,
+          activeTemplateFileId: params.activeTemplateFileId,
+          activePptxConfig: params.activePptxConfig,
+          existingOutputs: params.existingOutputs.slice(-6),
+          recentTurns: params.recentTurns.slice(-8),
+        },
+      },
+      params.signal,
+    );
+
+    return data.plan;
+  } catch (err) {
+    if (err instanceof StaticHostApiUnavailableError) {
+      return planWorkspaceTaskLocally({
+        instruction: params.instruction,
+        files: params.files,
         activeQuestionsCount: params.activeQuestionsCount,
         activeTemplateFileId: params.activeTemplateFileId,
         activePptxConfig: params.activePptxConfig,
-        existingOutputs: params.existingOutputs.slice(-6),
-        recentTurns: params.recentTurns.slice(-8),
-      },
-    },
-    params.signal,
-  );
-
-  return data.plan;
+        existingOutputs: params.existingOutputs,
+      });
+    }
+    throw err;
+  }
 }
 
 function checkAborted(signal?: AbortSignal) {
@@ -926,7 +1022,28 @@ export async function executeWorkspaceTaskPlan(params: {
                 sourceQuestionLabel: `Q.${qNum}`,
               });
             });
-          } catch {
+          } catch (ocrErr) {
+            if (ocrErr instanceof StaticHostApiUnavailableError) {
+              const ocrText = await runBrowserTesseractOcr(dataUrl);
+              if (ocrText.length >= 25) {
+                const pageQs = parseQuestionsFromRawText(ocrText, sf.name, {
+                  excludeHindi: Boolean(plan.operations.excludeHindi),
+                  ignoreHandwritten: true,
+                  preserveMath: true,
+                  detectPassages: true,
+                });
+                pageQs.forEach((q, qIdx) => {
+                  scannedQuestions.push({
+                    ...q,
+                    id: `${sf.id}-ocr-p${pIdx + 1}-q${qIdx + 1}`,
+                    sourcePage: pIdx + 1,
+                    sourceFileName: sf.name,
+                    sourceSetName: sf.name.replace(/\.[^.]+$/, ''),
+                    sourceQuestionLabel: `Q.${q.number}`,
+                  });
+                });
+              }
+            }
             // Continue scanning remaining pages if one page fails
           }
         }
@@ -939,53 +1056,59 @@ export async function executeWorkspaceTaskPlan(params: {
       if (fileQs.length === 0 && sf.rawText.trim().length >= 50) {
         onStepUpdate(
           liveSteps.map((s) => ({ ...s })),
-          `Using Gemini to extract structured questions from ${sf.name}...`,
+          `Using AI to extract structured questions from ${sf.name}...`,
         );
-        const aiExtracted = await postWorkspaceJson<{
-          questions: Array<{
-            number: number;
-            stem: string;
-            options: string[];
-            passageTitle?: string;
-            passageText?: string;
-            explanation?: string;
-            topic?: string;
-          }>;
-        }>(
-          '/api/workspace/extract-from-text',
-          {
-            rawText: sf.rawText.slice(0, 68000),
-            fileName: sf.name,
-            excludeHindi: Boolean(plan.operations.excludeHindi),
-          },
-          signal,
-        );
-        fileQs = analyzeQuestionQuality(
-          (aiExtracted.questions ?? []).map((q, idx) => {
-            const opts = Array.isArray(q.options) ? q.options : [];
-            const qNum =
-              typeof q.number === 'number' && q.number > 0 ? q.number : idx + 1;
-            return {
-              id: `${sf.id}-ai-q-${idx + 1}`,
-              number: qNum,
-              stem: (q.stem || '').trim(),
-              options: [
-                (opts[0] || '').trim(),
-                (opts[1] || '').trim(),
-                (opts[2] || '').trim(),
-                (opts[3] || '').trim(),
-              ],
-              passageTitle: q.passageTitle?.trim() || undefined,
-              passageText: q.passageText?.trim() || undefined,
-              explanation: q.explanation?.trim() || undefined,
-              topic: q.topic?.trim() || undefined,
-              confidence: 0.95,
-              sourceFileName: sf.name,
-              sourceSetName: sf.name.replace(/\.[^.]+$/, ''),
-              sourceQuestionLabel: `Q.${qNum}`,
-            };
-          }),
-        );
+        try {
+          const aiExtracted = await postWorkspaceJson<{
+            questions: Array<{
+              number: number;
+              stem: string;
+              options: string[];
+              passageTitle?: string;
+              passageText?: string;
+              explanation?: string;
+              topic?: string;
+            }>;
+          }>(
+            '/api/workspace/extract-from-text',
+            {
+              rawText: sf.rawText.slice(0, 68000),
+              fileName: sf.name,
+              excludeHindi: Boolean(plan.operations.excludeHindi),
+            },
+            signal,
+          );
+          fileQs = analyzeQuestionQuality(
+            (aiExtracted.questions ?? []).map((q, idx) => {
+              const opts = Array.isArray(q.options) ? q.options : [];
+              const qNum =
+                typeof q.number === 'number' && q.number > 0 ? q.number : idx + 1;
+              return {
+                id: `${sf.id}-ai-q-${idx + 1}`,
+                number: qNum,
+                stem: (q.stem || '').trim(),
+                options: [
+                  (opts[0] || '').trim(),
+                  (opts[1] || '').trim(),
+                  (opts[2] || '').trim(),
+                  (opts[3] || '').trim(),
+                ],
+                passageTitle: q.passageTitle?.trim() || undefined,
+                passageText: q.passageText?.trim() || undefined,
+                explanation: q.explanation?.trim() || undefined,
+                topic: q.topic?.trim() || undefined,
+                confidence: 0.95,
+                sourceFileName: sf.name,
+                sourceSetName: sf.name.replace(/\.[^.]+$/, ''),
+                sourceQuestionLabel: `Q.${qNum}`,
+              };
+            }),
+          );
+        } catch (extractErr) {
+          if (!(extractErr instanceof StaticHostApiUnavailableError)) {
+            throw extractErr;
+          }
+        }
       }
 
       const cloned = fileQs.map((q, idx) => ({
@@ -1036,29 +1159,44 @@ export async function executeWorkspaceTaskPlan(params: {
     for (let i = 0; i < workingQuestions.length; i += batchSize) {
       checkAborted(signal);
       const batch = workingQuestions.slice(i, i + batchSize);
-      const res = await postWorkspaceJson<{
-        classifications: Array<{
-          id: string;
-          subject: string;
-          topic: string;
-          matchesTarget: boolean;
-        }>;
-      }>(
-        '/api/workspace/classify-questions',
-        {
-          targetSubjects,
-          instruction,
-          questions: batch.map((q) => ({
-            id: q.id,
-            number: q.number,
-            stem: q.stem.slice(0, 480),
-            optionsPreview: q.options.filter(Boolean).join(' | ').slice(0, 220),
-          })),
-        },
-        signal,
-      );
+      let classifications: Array<{
+        id: string;
+        subject: string;
+        topic: string;
+        matchesTarget: boolean;
+      }> = [];
+      try {
+        const res = await postWorkspaceJson<{
+          classifications: Array<{
+            id: string;
+            subject: string;
+            topic: string;
+            matchesTarget: boolean;
+          }>;
+        }>(
+          '/api/workspace/classify-questions',
+          {
+            targetSubjects,
+            instruction,
+            questions: batch.map((q) => ({
+              id: q.id,
+              number: q.number,
+              stem: q.stem.slice(0, 480),
+              optionsPreview: q.options.filter(Boolean).join(' | ').slice(0, 220),
+            })),
+          },
+          signal,
+        );
+        classifications = res.classifications ?? [];
+      } catch (classifyErr) {
+        if (classifyErr instanceof StaticHostApiUnavailableError) {
+          classifications = classifyQuestionsLocally(batch, targetSubjects);
+        } else {
+          throw classifyErr;
+        }
+      }
 
-      for (const c of res.classifications ?? []) {
+      for (const c of classifications) {
         if (c.matchesTarget) {
           matchingIds.add(c.id);
         }
@@ -1089,9 +1227,18 @@ export async function executeWorkspaceTaskPlan(params: {
   ) {
     const fromN = plan.operations.rangeFrom ?? 1;
     const toN = plan.operations.rangeTo ?? Number.MAX_SAFE_INTEGER;
-    workingQuestions = workingQuestions.filter(
-      (q) => q.number >= fromN && q.number <= toN,
-    );
+    const asksFirstN = /\bfirst\s+\d+\b/i.test(instruction);
+    if (asksFirstN && fromN === 1 && Number.isFinite(toN)) {
+      workingQuestions = workingQuestions.slice(0, toN);
+    } else {
+      const byNumber = workingQuestions.filter(
+        (q) => q.number >= fromN && q.number <= toN,
+      );
+      workingQuestions =
+        byNumber.length > 0
+          ? byNumber
+          : workingQuestions.slice(Math.max(0, fromN - 1), toN);
+    }
   }
 
   // Apply Hindi removal if requested
