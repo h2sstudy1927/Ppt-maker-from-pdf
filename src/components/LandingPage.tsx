@@ -69,8 +69,19 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
                 <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 sm:gap-4 pt-2">
                   <button
                     type="button"
-                    onClick={() => onNavigate('inserter')}
+                    onClick={() => onNavigate('workspace')}
                     className="inline-flex items-center justify-center gap-2.5 px-6 min-h-[48px] rounded-lg bg-gradient-to-r from-primary to-primary-container hover:brightness-110 text-on-primary font-label text-sm font-semibold shadow-[0_8px_24px_color-mix(in_srgb,var(--color-primary)_30%,transparent)] transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-lg">
+                      auto_awesome
+                    </span>
+                    <span>Open AI Workspace</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('inserter')}
+                    className="inline-flex items-center justify-center gap-2.5 px-6 min-h-[48px] rounded-lg bg-surface-container-high hover:bg-surface-bright text-primary font-label text-sm font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <span className="material-symbols-outlined text-lg">
                       slideshow
@@ -81,7 +92,7 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
                   <button
                     type="button"
                     onClick={() => onNavigate('extractor')}
-                    className="inline-flex items-center justify-center gap-2.5 px-6 min-h-[48px] rounded-lg bg-surface-container-high hover:bg-surface-bright text-primary font-label text-sm font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-2.5 px-6 min-h-[48px] rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface font-label text-sm font-semibold transition-all duration-200 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <span className="material-symbols-outlined text-lg">
                       document_scanner
@@ -189,7 +200,35 @@ export function LandingPage({ onNavigate }: LandingPageProps) {
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
+              {/* Card 0: AI Workspace */}
+              <article
+                onClick={() => onNavigate('workspace')}
+                className="rounded-xl bg-surface-container-low p-6 sm:p-7 space-y-5 hover:bg-surface-container hover:border-indigo-400/50 transition-all duration-200 cursor-pointer border border-outline-variant/20"
+              >
+                <div className="w-11 h-11 rounded-lg bg-indigo-500/15 text-indigo-400 flex items-center justify-center">
+                  <span className="material-symbols-outlined text-2xl">
+                    auto_awesome
+                  </span>
+                </div>
+                <div className="space-y-2.5">
+                  <h3 className="font-headline text-xl font-medium text-on-surface">
+                    AI Workspace
+                  </h3>
+                  <p className="font-body text-sm sm:text-base text-on-surface-variant leading-relaxed">
+                    Upload PDFs, Word papers, images, and master PPTX templates
+                    together—give plain-language instructions and download real
+                    finished files.
+                  </p>
+                </div>
+                <div className="pt-2 flex items-center justify-between text-indigo-400 font-label text-xs font-semibold">
+                  <span>Multi-File AI Automation</span>
+                  <span className="material-symbols-outlined text-base">
+                    arrow_forward
+                  </span>
+                </div>
+              </article>
+
               {/* Card 1: PPT Inserter */}
               <article
                 onClick={() => onNavigate('inserter')}

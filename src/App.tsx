@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { AiWorkspaceView } from './components/AiWorkspaceView';
 import { CompilationView } from './components/CompilationView';
 import { ConfirmModal } from './components/ConfirmModal';
 import { DriveBrowserModal } from './components/DriveBrowserModal';
@@ -42,6 +43,7 @@ import type {
   QueuedDocument,
   StudioView,
   ThemeMode,
+  WorkspaceOutputArtifact,
 } from './types';
 import {
   buildCompiledDocxBlob,
@@ -110,6 +112,7 @@ interface PendingConfirmState {
 
 const VALID_VIEWS: ReadonlySet<StudioView> = new Set([
   'landing',
+  'workspace',
   'extractor',
   'inserter',
   'compilation',
@@ -252,8 +255,10 @@ export default function App() {
   // Google Drive Browser Modal state
   const [driveModal, setDriveModal] = useState<{
     open: boolean;
-    mode: 'extractor' | 'template';
+    mode: 'extractor' | 'template' | 'workspace';
   }>({ open: false, mode: 'extractor' });
+  const [incomingWorkspaceDriveFile, setIncomingWorkspaceDriveFile] =
+    useState<File | null>(null);
 
   // Mandatory confirmation dialog for Drive mutations / permanent deletions / backup restore
   const [pendingConfirm, setPendingConfirm] =
@@ -618,13 +623,19 @@ export default function App() {
     }
   };
 
-  // Import a Drive file into Question Extractor or PPT Inserter
+  // Import a Drive file into Question Extractor, PPT Inserter, or AI Workspace
   const importDriveFileIntoStudio = async (
     file: DriveFileItem,
     token: string,
-    targetMode: 'extractor' | 'template',
+    targetMode: 'extractor' | 'template' | 'workspace',
   ) => {
     const downloadedFile = await downloadDriveFileAsFile({ token, file });
+
+    if (targetMode === 'workspace') {
+      setIncomingWorkspaceDriveFile(downloadedFile);
+      setActiveView('workspace');
+      return;
+    }
 
     if (targetMode === 'template') {
       const parsedTpl = await parseUploadedPptxTemplate(downloadedFile);
@@ -1358,7 +1369,126 @@ export default function App() {
   };
 
   const driveBrowserFilter: DriveFileFilter =
-    driveModal.mode === 'template' ? 'presentations' : 'documents';
+    driveModal.mode === 'template'
+      ? 'presentations'
+      : driveModal.mode === 'workspace'
+        ? 'all'
+        : 'documents';
+
+  const handleWorkspaceOutputGenerated = useCallback(
+    (artifact: WorkspaceOutputArtifact) => {
+      const nowIso = new Date().toISOString();
+      const nowLabel = formatNowTimestamp();
+      const histId = `hist-ws-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const artifactId = `art-${histId}-v1`;
+
+      void saveArtifactBlob({
+        id: artifactId,
+        fileName: artifact.fileName,
+        blob: artifact.blob,
+      }).then(() => setStorageRefreshTick((n) => n + 1));
+
+      const isPptx = artifact.format === 'PPTX';
+      const newEntry: HistoryEntry = {
+        id: histId,
+        name: artifact.fileName,
+        sourceFileName: artifact.sourceFileNames[0] ?? artifact.fileName,
+        sourceFileNames: artifact.sourceFileNames,
+        type: isPptx ? 'PPTX' : 'Compilation',
+        fileType: artifact.format,
+        countLabel: isPptx
+          ? `${artifact.slideCount ?? artifact.questionCount} slides`
+          : `${artifact.questionCount} Qs`,
+        questionCount: artifact.questionCount,
+        slideCount: artifact.slideCount,
+        subMeta: 'Generated via AI Workspace',
+        hasWarning: artifact.qcWarnings.length > 0,
+        timestamp: nowLabel,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+        status: artifact.status === 'ready' ? 'Completed' : 'Needs Review',
+        sizeBytes: artifact.sizeBytes,
+        sizeMB: Number((artifact.sizeBytes / (1024 * 1024)).toFixed(4)),
+        artifactId,
+        currentVersion: 1,
+        versions: [
+          {
+            id: `${histId}-v1`,
+            versionNumber: 1,
+            name: artifact.fileName,
+            timestamp: nowLabel,
+            createdAtIso: nowIso,
+            note: `Generated ${artifact.format} in AI Workspace (${artifact.questionCount} questions)`,
+            sizeBytes: artifact.sizeBytes,
+            questionCount: artifact.questionCount,
+            slideCount: artifact.slideCount,
+            fileType: artifact.format,
+            artifactId,
+            questionsSnapshot: artifact.questions,
+          },
+        ],
+      };
+
+      setHistoryEntries((prev) => [newEntry, ...prev]);
+      setStorageRefreshTick((n) => n + 1);
+    },
+    [],
+  );
+
+  const handleOpenWorkspaceOutputInInserter = useCallback(
+    (artifact: WorkspaceOutputArtifact) => {
+      if (artifact.template) {
+        setTemplate(artifact.template);
+      }
+      const cleanTitle = artifact.fileName.replace(/\.[^.]+$/, '');
+      const newSetId = `set-ws-${Date.now()}`;
+      const newSet: QuestionSet = {
+        id: newSetId,
+        name: `${cleanTitle} (${artifact.questions.length} Qs)`,
+        subject: cleanTitle,
+        sourceFileName: artifact.sourceFileNames[0] ?? artifact.fileName,
+        fileType: 'DOCX',
+        pageCount: Math.max(1, Math.ceil(artifact.questions.length / 5)),
+        totalCount: artifact.questions.length,
+        questions: artifact.questions,
+        createdAt: formatNowTimestamp(),
+        createdAtIso: new Date().toISOString(),
+      };
+      setQuestionSets((prev) => [newSet, ...prev]);
+      setInserterSetId(newSetId);
+      setActiveView('inserter');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast(
+        `Opened "${artifact.fileName}" in PPT Inserter for slide-level editing`,
+      );
+    },
+    [showToast],
+  );
+
+  const handleOpenWorkspaceQuestionsInExtractor = useCallback(
+    (title: string, questions: ExtractedQuestion[]) => {
+      setExtractorQuestions(questions);
+      setActiveView('extractor');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast(`Loaded "${title}" (${questions.length} Qs) into Question Extractor`);
+    },
+    [showToast],
+  );
+
+  const handleSaveWorkspaceOutputToDrive = useCallback(
+    (artifact: WorkspaceOutputArtifact) => {
+      void requestSaveBlobToDrive({
+        blob: artifact.blob,
+        fileName: artifact.fileName,
+        mimeType: artifact.mimeType,
+        onSuccess: () => {
+          showToast(`Saved "${artifact.fileName}" to Google Drive`);
+        },
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [accessToken, driveUser, showToast],
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface overflow-x-clip">
@@ -1370,6 +1500,29 @@ export default function App() {
       />
 
       {activeView === 'landing' && <LandingPage onNavigate={handleNavigate} />}
+
+      {/* Keep AI Workspace mounted when navigating between modules so uploaded files & active chat persist */}
+      <div
+        className={
+          activeView === 'workspace' ? 'flex-1 flex flex-col' : 'hidden'
+        }
+      >
+        <AiWorkspaceView
+          questionSets={questionSets}
+          fallbackTemplate={template}
+          theme={theme}
+          onOpenDriveImport={() =>
+            setDriveModal({ open: true, mode: 'workspace' })
+          }
+          incomingDriveFile={incomingWorkspaceDriveFile}
+          onConsumeIncomingDriveFile={() => setIncomingWorkspaceDriveFile(null)}
+          onOutputGenerated={handleWorkspaceOutputGenerated}
+          onOpenOutputInInserter={handleOpenWorkspaceOutputInInserter}
+          onOpenQuestionsInExtractor={handleOpenWorkspaceQuestionsInExtractor}
+          onSaveOutputToDrive={handleSaveWorkspaceOutputToDrive}
+          onToast={showToast}
+        />
+      </div>
 
       {activeView === 'extractor' && (
         <QuestionExtractorView
@@ -1649,12 +1802,16 @@ export default function App() {
         title={
           driveModal.mode === 'template'
             ? 'Load PowerPoint Template from Google Drive'
-            : 'Import Exam Paper from Google Drive'
+            : driveModal.mode === 'workspace'
+              ? 'Import File into AI Workspace'
+              : 'Import Exam Paper from Google Drive'
         }
         subtitle={
           driveModal.mode === 'template'
             ? 'Select a .pptx template or Google Slides presentation to load into PPT Inserter.'
-            : 'Select a PDF, DOCX, Google Doc, or TXT question paper to extract.'
+            : driveModal.mode === 'workspace'
+              ? 'Select a PDF, Word document, PowerPoint template, text file, or exam image to add to AI Workspace.'
+              : 'Select a PDF, DOCX, Google Doc, or TXT question paper to extract.'
         }
         filter={driveBrowserFilter}
         accessToken={accessToken}

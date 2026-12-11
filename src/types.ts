@@ -1,5 +1,6 @@
 export type StudioView =
   | 'landing'
+  | 'workspace'
   | 'extractor'
   | 'inserter'
   | 'compilation'
@@ -524,3 +525,204 @@ export interface StudioBackupPayload {
   savedCommands?: SavedCustomCommand[];
   commandHistory?: CommandHistoryEntry[];
 }
+
+export type WorkspaceFileRole =
+  | 'source'
+  | 'question-paper'
+  | 'reference'
+  | 'master-pptx'
+  | 'output-target'
+  | 'supporting'
+  | 'other';
+
+export type WorkspaceFileFormat =
+  | 'PDF'
+  | 'DOC'
+  | 'DOCX'
+  | 'PPT'
+  | 'PPTX'
+  | 'TXT'
+  | 'PNG'
+  | 'JPG'
+  | 'JPEG';
+
+export interface WorkspaceUploadedFile {
+  id: string;
+  name: string;
+  format: WorkspaceFileFormat;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+  status: 'parsing' | 'analyzing' | 'ready' | 'error';
+  errorMessage?: string;
+  role: WorkspaceFileRole;
+  detectedRole?: WorkspaceFileRole;
+  roleLockedByUser: boolean;
+  aiSummary?: string;
+  detectedSubjects: string[];
+  hasHindiContent?: boolean;
+  hasMathNotation?: boolean;
+  isAnswerKey?: boolean;
+  pageCount?: number;
+  slideCount?: number;
+  rawText: string;
+  textExcerpt: string;
+  parsedQuestions: ExtractedQuestion[];
+  pageImages?: string[];
+  imageDataUrl?: string;
+  pptxTemplate?: PptxTemplate;
+  templateSummary?: string;
+}
+
+export interface WorkspaceTaskStep {
+  id: string;
+  label: string;
+  operationType:
+    | 'read'
+    | 'extract'
+    | 'filter'
+    | 'merge'
+    | 'dedupe'
+    | 'template'
+    | 'format'
+    | 'validate'
+    | 'export'
+    | 'analyze';
+  status?: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  detail?: string;
+}
+
+export type WorkspaceOutputFormat = 'DOCX' | 'PPTX' | 'PDF' | 'TXT' | 'XLSX';
+
+export interface WorkspaceOutputSpec {
+  format: WorkspaceOutputFormat;
+  fileName: string;
+  title: string;
+}
+
+export interface WorkspacePptxConfig {
+  placementMode: TextBoxPlacementMode;
+  optionLayout: OptionLayoutMode;
+  fontFamily: string;
+  questionFontSizePt: number;
+  optionFontSizePt: number;
+  textColorHex?: string;
+  optionColorHex?: string;
+  boldStem?: boolean;
+  boldOptions?: boolean;
+  italicStem?: boolean;
+  align?: TextAlignMode;
+  lineSpacingPct?: number;
+  paragraphSpacingPt?: number;
+  questionsPerSlide: 1 | 2 | 3;
+  includeSectionSlides: boolean;
+  includeAnswerSlides: boolean;
+  includeExplanationSlides: boolean;
+  questionHeading?: string;
+  preserveTemplateElements: boolean;
+  selectedSlideIdx: number;
+  autoFit: boolean;
+}
+
+export interface AiWorkspaceTaskPlan {
+  intent:
+    | 'extract'
+    | 'generate-pptx'
+    | 'modify-pptx'
+    | 'compile-merge'
+    | 'compare-duplicates'
+    | 'multi-output'
+    | 'filter-export'
+    | 'analyze-qa';
+  isSimpleDirectExecution: boolean;
+  needsClarification: boolean;
+  clarificationQuestion?: string;
+  summary: string;
+  directAnswer?: string;
+  useActiveSessionQuestions: boolean;
+  relevantFileIds: string[];
+  templateFileId?: string;
+  referenceFileIds?: string[];
+  steps: WorkspaceTaskStep[];
+  operations: {
+    subjectFilter: string[];
+    excludeHindi: boolean;
+    preserveOriginalNumbering: boolean;
+    continuousNumbering: boolean;
+    preserveUploadedOrder: boolean;
+    deduplicateMode: 'none' | 'report-only' | 'remove-exact';
+    includeExplanations: boolean;
+    includePassages: boolean;
+    pageBreaksBetweenFiles?: boolean;
+    includeSectionHeadings?: boolean;
+    includeSourceReferences?: boolean;
+    rangeFrom?: number;
+    rangeTo?: number;
+    outputs: WorkspaceOutputSpec[];
+    pptxFormatting?: Partial<WorkspacePptxConfig>;
+  };
+}
+
+export interface WorkspaceQualityWarning {
+  id: string;
+  severity: 'error' | 'warning';
+  category: string;
+  message: string;
+  questionNumber?: number;
+  slideIndex?: number;
+}
+
+export interface WorkspaceOutputArtifact {
+  id: string;
+  fileName: string;
+  format: WorkspaceOutputFormat;
+  mimeType: string;
+  sizeBytes: number;
+  blob: Blob;
+  createdAt: string;
+  questionCount: number;
+  slideCount?: number;
+  status: 'ready' | 'review-recommended';
+  qcWarnings: WorkspaceQualityWarning[];
+  qcSummary?: string;
+  questions: ExtractedQuestion[];
+  template?: PptxTemplate;
+  pptxConfig?: WorkspacePptxConfig;
+  slidePlan?: SlidePlanItem[];
+  validationReport?: PptValidationReport;
+  sourceFileNames: string[];
+}
+
+export interface WorkspaceDuplicateReportData {
+  exactCount: number;
+  similarCount: number;
+  pairs: Array<{
+    id: string;
+    kind: 'exact' | 'similar';
+    similarityPct: number;
+    reason: string;
+    leftFile: string;
+    leftNumber: number;
+    leftStem: string;
+    rightFile: string;
+    rightNumber: number;
+    rightStem: string;
+  }>;
+}
+
+export interface WorkspaceConversationMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: string;
+  plan?: AiWorkspaceTaskPlan;
+  planStatus?: 'awaiting-confirmation' | 'running' | 'completed' | 'cancelled' | 'failed';
+  clarificationQuestion?: string;
+  outputs?: WorkspaceOutputArtifact[];
+  duplicateReport?: WorkspaceDuplicateReportData;
+  qcWarnings?: WorkspaceQualityWarning[];
+  qcSummary?: string;
+  extractedQuestions?: ExtractedQuestion[];
+  error?: string;
+}
+

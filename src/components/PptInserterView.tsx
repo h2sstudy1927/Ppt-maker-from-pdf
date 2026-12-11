@@ -32,7 +32,6 @@ import {
   parseUploadedPptxTemplate,
 } from '../utils/documentEngine';
 import { triggerBlobDownload } from '../utils/compilationEngine';
-import { buildApiUrl, hasBackendApi } from '../utils/apiConfig';
 import { renderScriptedText } from '../utils/mathText';
 import { parseLocalSlideCommand } from '../utils/localSlideCommandParser';
 import {
@@ -1207,8 +1206,8 @@ export function PptInserterView({
   };
 
   /**
-   * Analyzes a natural-language prompt via Gemini API (/api/ppt-command) when available,
-   * or deterministic local parser on static-only hosts (GitHub Pages).
+   * Analyzes a natural-language formatting instruction 100% inside the browser
+   * using Alexandria's deterministic client-side slide command engine.
    * In 'preview' mode, computes and displays the structured plan + live before/after preview.
    * In 'apply' mode, commits immediately if unambiguous and concrete changes were produced.
    */
@@ -1225,64 +1224,9 @@ export function PptInserterView({
     setAmbiguousHint(null);
 
     try {
-      let data: PptCommandResponse & { error?: string };
-
-      if (!hasBackendApi()) {
-        // Static-only host (GitHub Pages without VITE_API_BASE_URL): route directly
-        // to the deterministic client engine with zero 404 console errors.
-        data = parseLocalSlideCommand(promptText, {
-          currentSlideIndex: clampedCurrent,
-        });
-      } else {
-        const res = await fetch(buildApiUrl('/api/ppt-command'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            prompt: promptText,
-            currentSettings: {
-              templateFileName: template.fileName,
-              isUploadedMaster: Boolean(template.isUploadedMaster),
-              selectedSlideIdx: committedState.selectedSlideIdx,
-              currentSlideIndex: clampedCurrent,
-              totalSlides,
-              slideCount: template.slideCount,
-              placementMode: committedState.placementMode,
-              optionLayout: committedState.optionLayout,
-              fontSizePt: committedState.fontSizePt,
-              optionFontSizePt: committedState.optionFontSizePt,
-              autoFit: committedState.autoFit,
-              includePassages: committedState.includePassages,
-              bulkConfig: committedState.bulkConfig,
-              fromNum: safeFrom,
-              toNum: safeTo,
-              totalQuestions: activeSet?.totalCount ?? sampleList.length,
-              safeContentZone: selectedSlideMeta?.safeContentZone,
-              customStyle: committedState.customStyle,
-            },
-            questions: sampleList,
-          }),
-        });
-
-        const contentType = res.headers.get('content-type') ?? '';
-
-        if (
-          (res.status === 404 || res.status === 405) &&
-          !contentType.includes('application/json')
-        ) {
-          data = parseLocalSlideCommand(promptText, {
-            currentSlideIndex: clampedCurrent,
-          });
-        } else if (!contentType.includes('application/json')) {
-          data = parseLocalSlideCommand(promptText, {
-            currentSlideIndex: clampedCurrent,
-          });
-        } else {
-          data = (await res.json()) as PptCommandResponse & { error?: string };
-          if (!res.ok) {
-            throw new Error(data.error || 'Could not interpret prompt command.');
-          }
-        }
-      }
+      const data: PptCommandResponse = parseLocalSlideCommand(promptText, {
+        currentSlideIndex: clampedCurrent,
+      });
 
       if (engineHint === 'preset' && !data.sourceEngine) {
         data.sourceEngine = 'preset';

@@ -2,5 +2,7 @@
   "name": "Alexandria",
   "description": "Question Paper Extractor & PowerPoint Automation Studio — transform exam papers into polished presentations and compiled question banks.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

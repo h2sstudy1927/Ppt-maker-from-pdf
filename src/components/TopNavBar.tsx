@@ -9,6 +9,7 @@ interface TopNavBarProps {
 }
 
 const NAV_ITEMS: { id: StudioView; label: string; icon: string }[] = [
+  { id: 'workspace', label: 'AI Workspace', icon: 'auto_awesome' },
   { id: 'extractor', label: 'Question Extractor', icon: 'document_scanner' },
   { id: 'inserter', label: 'PPT Inserter', icon: 'slideshow' },
   { id: 'compilation', label: 'Compilation', icon: 'library_books' },

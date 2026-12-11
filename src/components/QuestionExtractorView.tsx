@@ -14,7 +14,6 @@ import {
   reparseQuestionPages,
   reparseQuestionText,
 } from '../utils/documentEngine';
-import { buildApiUrl, hasBackendApi } from '../utils/apiConfig';
 import { renderScriptedText } from '../utils/mathText';
 import {
   ALL_QUESTION_TYPES,
@@ -596,42 +595,30 @@ export function QuestionExtractorView({
   const handleRunVisionOcrOnCurrentPage = async () => {
     const imgUrl = activeDoc?.pageImages?.[clampedPage - 1];
     if (!activeDoc || !imgUrl) {
-      onToast('No rendered page image available for Vision OCR on this page.');
-      return;
-    }
-    if (!hasBackendApi()) {
-      onToast(
-        'Vision OCR requires the Alexandria backend server (configure VITE_API_BASE_URL for GitHub Pages or run the Node server).',
-      );
+      onToast('No rendered page image available for Browser OCR on this page.');
       return;
     }
     setIsRunningVisionOcr(true);
     try {
-      const resp = await fetch(buildApiUrl('/api/ocr-page'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageDataUrl: imgUrl,
-          pageNumber: clampedPage,
-          excludeHindi: options.excludeHindi,
-          ignoreHandwritten: options.ignoreHandwritten,
-          preserveMath: options.preserveMath,
-        }),
-      });
-      const contentType = resp.headers.get('content-type') ?? '';
-      if (!contentType.includes('application/json')) {
-        throw new Error(
-          'Vision OCR requires the Alexandria server backend (unavailable in static GitHub Pages mode).',
-        );
+      const { createWorker } = await import('tesseract.js');
+      const worker = await createWorker('eng');
+      let extractedText = '';
+      try {
+        const result = await worker.recognize(imgUrl);
+        extractedText = (result.data.text ?? '').trim();
+      } finally {
+        await worker.terminate();
       }
-      const data = (await resp.json()) as { text?: string; error?: string };
-      if (!resp.ok || !data.text) {
-        throw new Error(data.error || 'Vision OCR returned empty text.');
+
+      if (!extractedText) {
+        throw new Error(
+          'Browser OCR could not detect readable text on this page image.',
+        );
       }
 
       const nextPageTexts = [...(activeDoc.pageTexts ?? [''])];
       while (nextPageTexts.length < clampedPage) nextPageTexts.push('');
-      nextPageTexts[clampedPage - 1] = data.text;
+      nextPageTexts[clampedPage - 1] = extractedText;
       const nextRaw = nextPageTexts.join('\n');
 
       const reparsed = reparseQuestionPages(
@@ -653,11 +640,11 @@ export function QuestionExtractorView({
       commitQuestions(reparsed);
       setSelectedQuestionId(reparsed[0]?.id ?? null);
       onToast(
-        `Vision OCR transcribed Page ${clampedPage} verbatim (${reparsed.length} questions detected)`,
+        `Browser OCR transcribed Page ${clampedPage} (${reparsed.length} question${reparsed.length === 1 ? '' : 's'} detected)`,
       );
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message : 'Vision OCR failed on this page.',
+        err instanceof Error ? err.message : 'Browser OCR failed on this page.',
       );
     } finally {
       setIsRunningVisionOcr(false);
@@ -1499,7 +1486,7 @@ export function QuestionExtractorView({
                 <span>
                   {isRunningVisionOcr
                     ? 'Running OCR...'
-                    : `Vision OCR · p.${clampedPage}`}
+                    : `Browser OCR · p.${clampedPage}`}
                 </span>
               </button>
             )}
@@ -1715,7 +1702,7 @@ export function QuestionExtractorView({
                         currentPageRawText,
                         selectedQuestion,
                       )
-                    : 'No selectable text on this page. Switch to Visual PDF and run Vision OCR or paste text.'}
+                    : 'No selectable text on this page. Switch to Visual PDF and run Browser OCR or paste text.'}
                 </pre>
               </div>
             )}
